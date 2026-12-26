@@ -224,21 +224,22 @@ async function vueEpisode(id,instant=null){const ep=await api.episode(id),r=ep.r
   if(vise){vise.classList.add('vise');vise.scrollIntoView({block:'center'})}}
 async function vuePersos(){const d=await api.personnages(),l=d.liste;montrer(el('h2',{},'Personnages'),
   l.length?el('p',{class:'doux'},'Clique sur un personnage pour le modifier et voir où on parle de lui.'):el('p',{class:'doux'},'Aucun personnage pour le moment.'),
-  ...l.map(p=>el('div',{class:'carte perso',onclick:()=>vuePerso(p.nom)},el('b',{},p.nom),el('span',{class:'heure'},'  '+p.etat),el('div',{},p.info))),
+  ...l.map(p=>el('div',{class:'carte perso',onclick:()=>vuePerso(p.nom)},el('b',{},p.nom),el('span',{class:'heure'},'  '+p.etat),p.tel?el('span',{class:'doux'},'☎ '+p.tel):null,el('div',{},p.info))),
   d.retires.length?el('details',{},el('summary',{class:'doux'},'Personnages retirés ('+d.retires.length+')'),
     ...d.retires.map(n=>el('div',{class:'rang'},el('b',{},n),el('button',{onclick:async()=>{await api.remettre_personnage(n);vuePersos()}},'Remettre')))):null)}
 async function vuePerso(nom){const f=await api.personnage(nom),etats=await api.etats();if(!f)return vuePersos();
   const n=el('input',{type:'text',value:f.nom}),etat=el('select',{},...etats.map(x=>el('option',{value:x},x))),
-    info=el('textarea',{value:f.info});etat.value=f.etat;
+    info=el('textarea',{value:f.info}),tel=el('input',{type:'text',value:f.tel,placeholder:'Numéro de téléphone',maxLength:40});etat.value=f.etat;
   const sauver=async()=>{const neuf=n.value.trim().replace(/\s+/g,' ');if(!neuf){flash('Le nom ne peut pas être vide.');return}
     if(neuf!==f.nom){const autre=(await api.personnages()).liste.some(p=>p.nom.toLowerCase()===neuf.toLowerCase()&&p.nom.toLowerCase()!==f.nom.toLowerCase());
       if(!confirm('Remplacer « '+f.nom+' » par « '+neuf+' » dans tous les épisodes ?'+(autre?'\n\n« '+neuf+' » existe déjà : les deux fiches seront réunies, avec l’état et la description affichés ici. Impossible de les séparer ensuite.':'')))return}
-    const r=await api.modifier_personnage(f.nom,neuf,etat.value,info.value);if(r.erreur){flash(r.erreur);return}
+    const r=await api.modifier_personnage(f.nom,neuf,etat.value,info.value,tel.value);if(r.erreur){flash(r.erreur);return}
     await majListe();await vuePerso(r.nom);flash('Enregistré.')};
   const total=f.episodes.reduce((a,e)=>a+e.forts.length+e.phrases.length,0);
   const passage=(e,t,h,...reste)=>el('div',{class:t===null?'':'passage',title:t===null?'':'Ouvrir l’épisode à ce moment',onclick:()=>{if(t!==null)vueEpisode(e.id,t)}},el('span',{class:'heure'},h),...reste);
   montrer(el('div',{class:'rang'},el('button',{onclick:vuePersos},'← Personnages')),el('h2',{},f.nom),
-    el('div',{class:'carte'},el('div',{class:'rang'},n,etat),info,
+    el('div',{class:'carte'},el('div',{class:'rang'},n,etat),
+      el('div',{class:'rang'},tel,f.tel?el('button',{onclick:async()=>{await navigator.clipboard.writeText(f.tel);flash('Numéro copié.')}},'Copier'):null),info,
       el('div',{class:'rang'},el('button',{class:'fort',onclick:sauver},'Enregistrer'),
         f.modifie?el('button',{onclick:async()=>{if(!confirm('Reprendre l’état et la description trouvés par l’IA ?'))return;await api.annuler_corrections(f.nom);vuePerso(f.nom)}},'Annuler mes corrections'):null,
         el('button',{onclick:async()=>{if(!confirm('Retirer « '+f.nom+' » de la liste ? Tu pourras le remettre en bas de la page Personnages.'))return;await api.retirer_personnage(f.nom);vuePersos()}},'Retirer de la liste')),

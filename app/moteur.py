@@ -294,7 +294,9 @@ def renommer(ancien, nouveau):
             apres[cle] = c
     for c in avant.values():
         nom = motif.sub(lambda _: nouveau, c["nom"])
-        apres.setdefault(nom.lower(), {**c, "nom": nom})
+        reste = apres.setdefault(nom.lower(), {**c, "nom": nom})
+        if c.get("tel"):  # deux fiches reunies : le numero n'est pas perdu
+            reste.setdefault("tel", c["tel"])
     if apres != avant:
         _ecrire(PERSOS, apres)
     return total
@@ -342,6 +344,8 @@ def personnages():
             cartes.pop(cle, None)
         else:
             cartes[cle] = {"etat": "inconnu", "info": "", **cartes.get(cle, {}), **c}
+    for c in cartes.values():
+        c.setdefault("tel", "")
     return sorted(cartes.values(), key=lambda c: c["nom"].lower())
 
 
@@ -354,19 +358,35 @@ def _garder_correction(nom, champs):
     _ecrire(PERSOS, tout)
 
 
-def modifier_personnage(ancien, nouveau, etat, info):
-    """Corrige une fiche. Un nouveau nom est remplace dans tous les episodes. Rend le nom final."""
+def _chiffres(tel):
+    return re.sub(r"\W", "", tel).lower()
+
+
+def modifier_personnage(ancien, nouveau, etat, info, tel=None):
+    """Corrige une fiche. Un nouveau nom est remplace dans tous les episodes. Rend le nom final.
+
+    tel=None garde le numero actuel ; un numero n'appartient qu'a un personnage."""
     nouveau, info = " ".join(nouveau.split()), info.strip()
     if not nouveau:
         raise RuntimeError("Le nom ne peut pas être vide.")
     if etat not in ETATS:
         raise RuntimeError("État inconnu.")
+    fiches = {c["nom"].lower(): c for c in personnages()}
+    actuel = fiches.get(ancien.lower(), {}).get("tel", "")
+    tel = actuel if tel is None else " ".join(tel.split())
+    if tel and not re.search(r"\d", tel):
+        raise RuntimeError("Ce numéro de téléphone ne contient aucun chiffre.")
+    if not tel and nouveau.lower() != ancien.lower():  # reunion avec une fiche qui a un numero
+        tel = fiches.get(nouveau.lower(), {}).get("tel", "")
+    for cle, c in fiches.items():
+        if tel and cle not in (ancien.lower(), nouveau.lower()) and _chiffres(c["tel"]) == _chiffres(tel):
+            raise RuntimeError(f"Ce numéro est déjà celui de {c['nom']}.")
     if nouveau != ancien:
         renommer(ancien, nouveau)
     auto = _personnages_auto().get(nouveau.lower())
     # seul ce qui differe est garde : le reste continue de suivre les nouveaux episodes
-    _garder_correction(nouveau, {k: v for k, v in (("etat", etat), ("info", info))
-                                 if not auto or auto[k] != v})
+    champs = {k: v for k, v in (("etat", etat), ("info", info)) if not auto or auto[k] != v}
+    _garder_correction(nouveau, {**champs, "tel": tel} if tel else champs)
     return nouveau
 
 
@@ -380,11 +400,13 @@ def personnages_retires():
 
 def remettre_personnage(nom):
     c = _corrections().get(nom.lower(), {})
-    _garder_correction(nom, {k: v for k, v in c.items() if k in ("etat", "info")})
+    _garder_correction(nom, {k: v for k, v in c.items() if k in ("etat", "info", "tel")})
 
 
 def annuler_corrections(nom):
-    _garder_correction(nom, None)
+    """Reprend l'etat et la description de l'IA. Le numero, saisi a la main, est garde."""
+    tel = _corrections().get(nom.lower(), {}).get("tel")
+    _garder_correction(nom, {"tel": tel} if tel else None)
 
 
 def _plat(texte):
