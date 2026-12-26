@@ -80,6 +80,8 @@ def decouper(source, cible, debut, fin, pistes):
         audio = [c.streams.audio[i] for i in pistes if i < len(c.streams.audio)]
         if not video and not audio:
             raise RuntimeError("Choisis au moins une piste audio.")
+        origine = (c.start_time or 0) / 1_000_000  # 0 dans le lecteur = debut du fichier
+        debut, fin = debut + origine, fin + origine
         c.seek(int(max(0, debut) * 1_000_000), backward=True)
         with av.open(str(cible), "w", format="mp4", options={"movflags": "+faststart"}) as o:
             sv = o.add_stream_from_template(video) if video else None
@@ -137,7 +139,7 @@ def decouper(source, cible, debut, fin, pistes):
                 for t in mixeur.tirer():
                     o.mux(sa.encode(t))
                 o.mux(sa.encode(None))
-    return depart
+    return depart - origine
 
 
 def creer(ident, titre, debut, fin, pistes):

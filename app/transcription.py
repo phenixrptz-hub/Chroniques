@@ -48,6 +48,7 @@ def extraire(fichier, index, cible, progres=lambda pct: None):
         w.setsampwidth(2)
         w.setframerate(TAUX)
         total = (c.duration or 0) / 1_000_000
+        origine = (c.start_time or 0) / 1_000_000
         conv = av.AudioResampler(format="s16", layout="mono", rate=TAUX)
         dernier = -1
 
@@ -59,6 +60,17 @@ def extraire(fichier, index, cible, progres=lambda pct: None):
 
         try:
             for t in c.decode(c.streams.audio[index]):
+                # Son absent un moment (piste en retard, coupure) : du silence garde les heures
+                # du texte alignees sur la video.
+                trou = t.time - origine - ecrits / TAUX if t.time is not None else 0
+                if trou > 0.2 and (not total or t.time - origine <= total + 1):
+                    ecrire(conv.resample(None))
+                    conv = av.AudioResampler(format="s16", layout="mono", rate=TAUX)
+                    manque = int((t.time - origine) * TAUX) - ecrits
+                    ecrits += max(0, manque)
+                    while manque > 0:
+                        w.writeframes(bytes(2 * min(manque, TAUX * 60)))
+                        manque -= TAUX * 60
                 ecrire(conv.resample(t))
                 pct = min(99, int(100 * ecrits / TAUX / total)) if total else 0
                 if pct != dernier:

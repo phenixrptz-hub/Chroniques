@@ -1,4 +1,4 @@
-﻿CHRONIQUES 2.2 - tes sessions RP résumées, sur ton PC
+﻿CHRONIQUES 2.3 - tes sessions RP résumées, sur ton PC
 
 Installation
 1. Extrais tout le zip dans un dossier simple (ex. Documents\Chroniques).
@@ -21,6 +21,10 @@ Dossiers surveillés
 - Chaque nouvel enregistrement terminé est proposé : tu valides ou tu ignores.
 - Les fichiers validés passent l'un après l'autre. La file est gardée à la fermeture.
 - Chroniques doit être ouvert pour surveiller et analyser.
+
+Vidéo
+- La vidéo est en haut de l'épisode. Clique sur une heure pour voir ce moment.
+- Le lecteur joue la première piste audio.
 
 Clips
 - Dans un épisode, "Clip" à côté d'un moment fort ou d'une réplique, puis

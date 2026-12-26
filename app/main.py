@@ -14,6 +14,7 @@ import direct
 import maj
 import moteur
 import transcription
+import video
 from commun import RACINE, journal, ouvrir_journal, version
 
 
@@ -198,7 +199,7 @@ class Api:
     def clip_infos(self, ident):
         fichier = moteur.lire_episode(ident)["fichier"]
         try:
-            return {"ok": True, "chemin": fichier,
+            return {"ok": True, "chemin": fichier, "url": video.adresse(ident),
                     "taille": os.path.getsize(fichier), **clips.infos(fichier)}
         except Exception:
             return {"ok": False, "chemin": fichier}
@@ -218,6 +219,14 @@ class Api:
         else:
             os.startfile(str(chemin))
         return ""
+
+    def clip_adresse(self, ident, nom):
+        return video.adresse(ident, nom) if clips.chemin(ident, nom).is_file() else ""
+
+    def ouvrir_original(self, ident):
+        fichier = Path(moteur.lire_episode(ident)["fichier"])
+        if fichier.is_file():
+            os.startfile(str(fichier))
 
     def montrer_original(self, ident):
         fichier = Path(moteur.lire_episode(ident)["fichier"])
@@ -356,6 +365,7 @@ if __name__ == "__main__":
     api._fenetre = webview.create_window(
         "Chroniques", str(Path(__file__).parent / "ui" / "index.html"),
         js_api=api, width=1100, height=760, min_size=(800, 560))
+    video.demarrer()
     api._demarrer()
     webview.start()
     transcription.arreter()

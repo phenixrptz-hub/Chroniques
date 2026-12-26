@@ -217,7 +217,7 @@ def chercher(mot):
     for ep in reversed(tous_les_episodes()):
         for s in ep.get("segments", []):
             if mot and mot in s["texte"].lower():
-                res.append({"id": ep["id"], "titre": ep["titre"], "heure": horodatage(s["t"]),
+                res.append({"id": ep["id"], "t": s["t"], "titre": ep["titre"], "heure": horodatage(s["t"]),
                             "qui": s["qui"], "texte": s["texte"]})
                 if len(res) >= 100:
                     return res

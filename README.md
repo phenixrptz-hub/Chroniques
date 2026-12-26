@@ -5,7 +5,7 @@ Application Windows qui transcrit et résume tes sessions RP enregistrées, sur 
 - Transcription avec whisper.cpp (Vulkan : AMD, NVIDIA, Intel), suivie en direct
 - Résumé, moments forts et fiches de personnages avec Ollama
 - Dossiers surveillés, avec validation et file d'attente
-- Clips vidéo autour d'un moment ou d'une réplique
+- Vidéo dans l'épisode, heures cliquables et clips autour d'un moment ou d'une réplique
 
 **Installation :** télécharge `Chroniques.zip` dans la
 [dernière version](https://github.com/phenixrptz-hub/Chroniques/releases/latest),
