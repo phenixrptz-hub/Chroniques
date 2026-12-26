@@ -1,4 +1,4 @@
-﻿CHRONIQUES 2.5 - tes sessions RP résumées, sur ton PC
+﻿CHRONIQUES 2.5.1 - tes sessions RP résumées, sur ton PC
 
 Installation
 1. Extrais tout le zip dans un dossier simple (ex. Documents\Chroniques).
@@ -39,6 +39,7 @@ Clips
 
 Personnages
 - Clique sur un personnage pour corriger son nom, son état ou sa description.
+- États : en vie, mort, en cavale, parti de la ville, inconnu.
 - En dessous : les épisodes et les heures où son nom est prononcé. Clique pour y aller.
 - Deux fiches pour la même personne ? Donne-leur le même nom : elles se réunissent.
 

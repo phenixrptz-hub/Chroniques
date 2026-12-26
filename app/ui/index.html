@@ -227,8 +227,8 @@ async function vuePersos(){const d=await api.personnages(),l=d.liste;montrer(el(
   ...l.map(p=>el('div',{class:'carte perso',onclick:()=>vuePerso(p.nom)},el('b',{},p.nom),el('span',{class:'heure'},'  '+p.etat),el('div',{},p.info))),
   d.retires.length?el('details',{},el('summary',{class:'doux'},'Personnages retirés ('+d.retires.length+')'),
     ...d.retires.map(n=>el('div',{class:'rang'},el('b',{},n),el('button',{onclick:async()=>{await api.remettre_personnage(n);vuePersos()}},'Remettre')))):null)}
-async function vuePerso(nom){const f=await api.personnage(nom);if(!f)return vuePersos();
-  const n=el('input',{type:'text',value:f.nom}),etat=el('select',{},...['vivant','mort','en fuite','inconnu'].map(x=>el('option',{value:x},x))),
+async function vuePerso(nom){const f=await api.personnage(nom),etats=await api.etats();if(!f)return vuePersos();
+  const n=el('input',{type:'text',value:f.nom}),etat=el('select',{},...etats.map(x=>el('option',{value:x},x))),
     info=el('textarea',{value:f.info});etat.value=f.etat;
   const sauver=async()=>{const neuf=n.value.trim().replace(/\s+/g,' ');if(!neuf){flash('Le nom ne peut pas être vide.');return}
     if(neuf!==f.nom){const autre=(await api.personnages()).liste.some(p=>p.nom.toLowerCase()===neuf.toLowerCase()&&p.nom.toLowerCase()!==f.nom.toLowerCase());

@@ -17,7 +17,8 @@ from commun import DONNEES, version
 EPISODES = DONNEES / "episodes"
 REGLAGES = DONNEES / "reglages.json"
 PERSOS = DONNEES / "personnages.json"  # corrections faites a la main
-ETATS = ("vivant", "mort", "en fuite", "inconnu")
+ETATS = ("en vie", "mort", "en cavale", "parti de la ville", "inconnu")
+ANCIENS_ETATS = {"vivant": "en vie", "en fuite": "en cavale"}  # avant la 2.5.1
 DEFAUTS = {"modele_whisper": "turbo", "modele_ia": "qwen3.5:9b",
            "carte": "auto", "ordre": "ancien", "webhook": "", "noms": ""}
 
@@ -235,7 +236,11 @@ def resumer(segments, reglages, progres, direct=None):
         progres(f"Résumé : partie {i}/{len(blocs)}")
         r = _appel_ollama(modele, REGLE + noms +
                           "Releve au maximum 4 moments importants (heure copiee telle quelle) "
-                          "et les personnages cites.", bloc, SCHEMA_NOTES)
+                          "et les personnages cites. Pour 'etat', mets 'inconnu' sauf si la "
+                          "transcription le dit clairement : 'mort' si on dit qu'il est mort, "
+                          "'en cavale' s'il est recherche et se cache, 'parti de la ville' s'il a "
+                          "quitte la ville, 'en vie' s'il parle ou agit dans la scene. "
+                          "Etre seulement cite ne suffit pas : c'est 'inconnu'.", bloc, SCHEMA_NOTES)
         moments += r.get("moments", [])
         if direct:
             direct.moments(moments)
@@ -309,7 +314,11 @@ def chercher(mot):
 
 
 def _corrections():
-    return _lire(PERSOS) if PERSOS.exists() else {}
+    tout = _lire(PERSOS) if PERSOS.exists() else {}
+    for c in tout.values():
+        if c.get("etat") in ANCIENS_ETATS:
+            c["etat"] = ANCIENS_ETATS[c["etat"]]
+    return tout
 
 
 def _personnages_auto():
@@ -321,7 +330,7 @@ def _personnages_auto():
             c = cartes.setdefault(cle, {"nom": p["nom"], "etat": "inconnu", "info": ""})
             c["nom"], c["info"] = p["nom"], p["info"]
             if p["etat"] != "inconnu":
-                c["etat"] = p["etat"]
+                c["etat"] = ANCIENS_ETATS.get(p["etat"], p["etat"])
     return cartes
 
 

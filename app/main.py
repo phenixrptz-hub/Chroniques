@@ -307,6 +307,9 @@ class Api:
     def personnages(self):
         return {"liste": moteur.personnages(), "retires": moteur.personnages_retires()}
 
+    def etats(self):
+        return moteur.ETATS
+
     def personnage(self, nom):
         return moteur.fiche_personnage(nom)
 
