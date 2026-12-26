@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Chroniques</title>
+<style>
+:root{--fond:#101716;--carte:#18211f;--bord:#2a3835;--texte:#e8efec;--doux:#93a7a1;--or:#e8a93c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fond);color:var(--texte);font:15px/1.5 "Segoe UI",sans-serif;display:flex;height:100vh}
+nav{width:250px;border-right:1px solid var(--bord);padding:16px;display:flex;flex-direction:column;gap:6px;overflow:auto}
+h1{font-size:20px;color:var(--or);margin:0 0 10px}h2{margin:0 0 12px}h3{margin:18px 0 6px;color:var(--or);font-size:15px}
+main{flex:1;overflow:auto;padding:24px}
+button,input,textarea,select{font:inherit;color:var(--texte);background:var(--carte);border:1px solid var(--bord);border-radius:8px;padding:8px 12px}
+button{cursor:pointer;text-align:left}button:hover{border-color:var(--or)}
+button.fort{background:var(--or);color:#1b1204;border-color:var(--or);font-weight:600}
+input[type=text],textarea{width:100%}textarea{resize:vertical;min-height:90px}
+.carte{background:var(--carte);border:1px solid var(--bord);border-radius:10px;padding:14px;margin-bottom:12px}
+.doux{color:var(--doux);font-size:13px}.heure{color:var(--or);font-family:Consolas,monospace;margin-right:8px}
+.rang{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}.rang input[type=text]{flex:1;width:auto}
+#barre{position:fixed;left:250px;right:0;bottom:0;background:var(--or);color:#1b1204;padding:10px 24px;display:none;font-weight:600}
+.ep{font-size:14px}progress{display:block;width:100%;height:10px;margin:10px 0;accent-color:var(--or)}main{padding-bottom:64px}.clip{padding:0 8px;margin-left:8px;font-size:12px;color:var(--doux)}
+</style></head><body>
+<nav>
+<h1>Chroniques</h1>
+<button class="fort" onclick="vueNouveau()">+ Nouvel enregistrement</button>
+<button id="navattente" onclick="vueAttente()">File d’attente</button>
+<button onclick="vuePersos()">Personnages</button>
+<button onclick="vueRecherche()">Rechercher</button>
+<button onclick="vueRenommer()">Corriger un nom</button>
+<button onclick="vueReglages()">R&eacute;glages</button>
+<button id="navmaj" class="fort" style="display:none" onclick="majEnLigne()"></button>
+<h3>&Eacute;pisodes</h3><div id="liste" style="display:flex;flex-direction:column;gap:6px"></div>
+</nav>
+<main id="vue"></main><div id="barre"></div>
+<script>
+const vue=document.getElementById('vue'),barre=document.getElementById('barre');
+let api,choix=null,ici='',fini=0,enCours='',revision=-1,occupe=false,avis=0;const fiches=new Map();
+function el(tag,props={},...enfants){const e=document.createElement(tag);
+  for(const[k,v]of Object.entries(props)){if(k.startsWith('on'))e[k]=v;else if(k==='class')e.className=v;else e[k]=v}
+  e.append(...enfants.filter(x=>x!==null&&x!==undefined));return e}
+function montrer(...n){ici='';vue.replaceChildren(...n.filter(x=>x!==null));vue.scrollTop=0}
+function info(msg){barre.textContent=msg;barre.style.display=msg?'block':'none'}
+function flash(msg){info(msg);avis=Date.now()+3500;setTimeout(()=>{if(Date.now()>=avis-50&&!occupe)info('')},3500)}
+async function majListe(){const l=await api.episodes();
+  document.getElementById('liste').replaceChildren(...l.map(e=>el('button',{class:'ep',onclick:()=>vueEpisode(e.id)},e.titre,el('div',{class:e.direct?'heure':'doux'},e.direct?'● En direct':e.incomplet?e.date+' · incomplet':e.date))))}
+function vueNouveau(){choix=null;montrer(el('h2',{},'Nouvel enregistrement'),
+  el('p',{class:'doux'},'Choisis une vidéo ou un fichier audio (MKV, MP4, MP3...). Tout reste sur ton PC.'),
+  el('button',{class:'fort',onclick:choisir},'Choisir un fichier'),el('div',{id:'detail'}))}
+function lignesPistes(pistes){return pistes.map(p=>{const c=el('input',{type:'checkbox',checked:p.coche!==false}),
+  n=el('input',{type:'text',value:p.nom});return{p,c,n,div:el('div',{class:'rang'},c,n)}})}
+async function choisir(){const r=await api.choisir_fichier();if(!r)return;const d=document.getElementById('detail');
+  if(r.erreur){d.replaceChildren(el('p',{},r.erreur));return}
+  choix=r;const titre=el('input',{type:'text',value:r.nom.replace(/\.[^.]+$/,'')});
+  const lignes=lignesPistes(r.pistes);
+  d.replaceChildren(el('div',{class:'carte'},el('b',{},r.nom),el('h3',{},'Titre'),titre,
+    el('h3',{},r.pistes.length+' piste(s) audio'),
+    el('div',{class:'doux'},'Nomme chaque piste (ex. Moi, Vocal). Décoche la musique ou le son du jeu. Moins de pistes = plus rapide.'),
+    ...lignes.map(l=>l.div),
+    el('button',{class:'fort',onclick:async()=>{
+      const pistes=lignes.filter(l=>l.c.checked).map(l=>({index:l.p.index,nom:l.n.value||l.p.nom}));
+      if(!pistes.length){flash('Coche au moins une piste.');return}
+      if(await api.analyser(choix.chemin,titre.value,pistes))vueAttente();else flash('Ce fichier est déjà dans la file.')}},'Lancer l’analyse')))}
+// Appelee chaque seconde : barre de progression, compteur, fin d'analyse.
+async function suivre(){const e=await api.etat(),a=e.attente;occupe=e.occupe;
+  if(Date.now()>=avis)info(e.occupe?e.message:'');
+  const n=a.a_valider;document.getElementById('navattente').textContent='File d’attente'+(n?' ('+n+' à valider)':a.en_file?' ('+a.en_file+')':'');
+  const nm=document.getElementById('navmaj');nm.style.display=e.maj?'':'none';nm.textContent='Mettre à jour ('+e.maj+')';
+  if(e.direct!==enCours){enCours=e.direct;await majListe()}
+  if(ici.startsWith('direct:'))await majDirect(e.message);
+  if(e.fini.n!==fini){const f=e.fini;fini=f.n;await majListe();
+    if(ici.startsWith('direct:'))await vueEpisode(ici.slice(7));
+    else if(!f.erreur&&(ici==='ep:'+f.id||(ici==='attente'&&!n&&!a.en_file)))await vueEpisode(f.id);
+    flash(f.erreur?'« '+f.titre+' » : '+f.erreur:'« '+f.titre+' » est prêt.')}
+  if(a.revision!==revision){revision=a.revision;if(ici==='attente')await vueAttente()}}
+async function boucle(){try{await suivre()}catch(x){console.error(x)}setTimeout(boucle,1000)}
+function ficheValider(x){if(fiches.has(x.id))return fiches.get(x.id);
+  const titre=el('input',{type:'text',value:x.titre}),lignes=lignesPistes(x.pistes);
+  const valider=async()=>{const p=lignes.map(l=>({index:l.p.index,nom:l.n.value||l.p.nom,coche:l.c.checked}));
+    if(!p.some(y=>y.coche)){flash('Coche au moins une piste de « '+x.nom+' ».');return false}
+    return api.valider(x.id,titre.value,p)};
+  const f={valider,div:el('div',{class:'carte'},el('b',{},x.nom),el('div',{class:'doux'},x.chemin),
+    el('div',{class:'rang'},titre),...lignes.map(l=>l.div),
+    el('div',{class:'rang'},el('button',{class:'fort',onclick:async()=>{await valider();vueAttente()}},'Valider'),
+      el('button',{onclick:async()=>{await api.retirer(x.id);vueAttente()}},'Ignorer')))};
+  fiches.set(x.id,f);return f}
+async function vueAttente(){const d=await api.attente(),haut=ici==='attente'?vue.scrollTop:0;
+  const de=(...t)=>d.elements.filter(x=>t.includes(x.etat)),av=de('a_valider'),file=de('en_cours','en_file'),err=de('erreur');
+  for(const id of fiches.keys())if(!av.some(x=>x.id===id))fiches.delete(id);
+  const rien=t=>el('p',{class:'doux'},t),bouton=(t,f)=>el('button',{onclick:async()=>{await f();vueAttente()}},t);
+  montrer(el('h2',{},'File d’attente'),
+    el('h3',{},'À valider ('+av.length+')'),
+    av.length>1?el('div',{class:'rang'},el('button',{class:'fort',onclick:async()=>{for(const x of av)await ficheValider(x).valider();vueAttente()}},'Tout valider')):null,
+    ...(av.length?av.map(x=>ficheValider(x).div):[rien('Aucun nouveau fichier. Rien n’est analysé sans ta validation.')]),
+    el('h3',{},'En attente ('+file.length+')'),
+    el('div',{class:'rang'},bouton(d.pause?'Reprendre la file':'Mettre en pause',()=>api.pause(!d.pause)),
+      el('span',{class:'doux'},d.pause?'En pause : rien de nouveau ne démarre.':'Pratique avant de jouer : l’analyse en cours se termine, la suivante attend.')),
+    ...(file.length?file.map(x=>el('div',{class:'carte'},el('b',{},x.titre),el('div',{class:'doux'},x.nom),
+      el('div',{class:'rang'},x.etat==='en_cours'?el('button',{class:'fort',onclick:()=>enCours?vueEpisode(enCours):flash('L’épisode arrive dans un instant.')},'Suivre en direct'):bouton('Retirer',()=>api.retirer(x.id))))):[rien('La file est vide.')]),
+    ...(err.length?[el('h3',{},'Problèmes'),...err.map(x=>el('div',{class:'carte'},el('b',{},x.titre),el('div',{},x.erreur),
+      x.transcrit?el('div',{class:'doux'},'La transcription est gardée : seul le résumé sera refait.'):null,
+      el('div',{class:'rang'},el('button',{onclick:async()=>{if(!await api.reessayer(x.id))flash('Toujours illisible.');vueAttente()}},'Réessayer'),bouton('Retirer',()=>api.retirer(x.id)))))]:[]),
+    el('h3',{},'Dossiers surveillés'),
+    ...d.dossiers.map(x=>el('div',{class:'carte'},el('b',{},x.chemin),x.ok?null:el('div',{class:'heure'},'Introuvable pour le moment'),
+      el('div',{class:'rang'},bouton('Proposer aussi les anciens fichiers',()=>api.proposer_anciens(x.chemin)),
+        bouton('Ne plus surveiller',()=>api.retirer_dossier(x.chemin))))),
+    el('div',{class:'rang'},el('button',{onclick:async()=>{const r=await api.ajouter_dossier();if(!r)return;
+      await vueAttente();flash(r.erreur||'Dossier ajouté. '+r.presents+' fichier(s) déjà présent(s), non proposé(s).')}},'+ Ajouter un dossier')),
+    el('p',{class:'doux'},'Chroniques doit être ouvert pour surveiller. Ce qui arrive pendant qu’il est fermé est proposé à l’ouverture. Les sous-dossiers ne sont pas regardés.'));
+  ici='attente';vue.scrollTop=haut}
+const hms=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/3600)+':'+[Math.floor(s%3600/60),s%60].map(x=>String(x).padStart(2,'0')).join(':')};
+const enS=h=>/^\d+(:\d+){0,2}$/.test(h.trim())?h.trim().split(':').reduce((a,x)=>a*60+ +x,0):null;
+// Partie « Clips » d'un episode. Rend {div, preparer(heure en s, nom)}.
+async function partieClips(ep,r){const i=await api.clip_infos(ep.id),div=el('div',{class:'carte'});
+  const liste=el('div'),etat=el('div',{class:'doux'});
+  const majClips=l=>liste.replaceChildren(...l.map(c=>el('div',{class:'rang'},el('span',{class:'heure'},c.heure),el('b',{},c.titre),el('span',{class:'doux'},c.duree+' s'),
+    el('button',{onclick:async()=>{const m=await api.clip_ouvrir(ep.id,c.fichier,false);if(m)flash(m)}},'Regarder'),
+    el('button',{onclick:async()=>{const m=await api.clip_ouvrir(ep.id,c.fichier,true);if(m)flash(m)}},'Dossier'),
+    el('button',{onclick:async()=>{if(!confirm('Supprimer définitivement le clip « '+c.titre+' » ?'))return;
+      const m=await api.clip_supprimer(ep.id,c.fichier);if(m)flash(m);majClips((await api.episode(ep.id)).clips||[])}},'Supprimer'))));
+  majClips(ep.clips||[]);
+  if(!i.ok){div.append(el('div',{},'La vidéo d’origine n’est plus là. Les clips déjà créés, la transcription et le résumé sont gardés, mais il faut l’original pour créer d’autres clips.'),el('div',{class:'doux'},i.chemin),el('div',{class:'rang'},
+    el('button',{onclick:async()=>{if(await api.retrouver_video(ep.id))vueEpisode(ep.id)}},'Retrouver la vidéo')),liste);
+    return{div,preparer:()=>{div.scrollIntoView();flash('Retrouve d’abord la vidéo d’origine.')}}}
+  const court=()=>el('input',{type:'text',style:'flex:none;width:100px'}),deb=court(),fin=court(),
+    nom=el('input',{type:'text',placeholder:'Nom du clip'}),
+    pistes=i.pistes.map((p,n)=>({p,c:el('input',{type:'checkbox',checked:n===0})}));
+  deb.value='0:00:00';fin.value='0:00:30';
+  const choisies=()=>pistes.filter(x=>x.c.checked).map(x=>x.p.index);
+  const decaler=(champ,n)=>el('button',{onclick:()=>{const s=enS(champ.value);if(s!==null)champ.value=hms(s+n)}},(n>0?'+':'−')+Math.abs(n)+' s');
+  const faire=async(t,a,b)=>{etat.textContent='Découpage de « '+t+' »…';const x=await api.clip_creer(ep.id,t,a,b,choisies());
+    etat.textContent=x.erreur||'Clip créé : '+x.nom;majClips((await api.episode(ep.id)).clips||[]);return!x.erreur};
+  const seul=f=>async e=>{const b=e.currentTarget;b.disabled=true;try{await f()}finally{b.disabled=false}};
+  const moments=r?r.moments.map(m=>({s:enS(m.heure),t:m.fait})).filter(m=>m.s!==null&&(!i.duree||m.s<i.duree)):[];
+  div.append(el('div',{class:'rang'},'Début',deb,decaler(deb,-5),decaler(deb,5),'Fin',fin,decaler(fin,-5),decaler(fin,5)),
+    el('div',{class:'rang'},nom),
+    el('div',{class:'rang'},el('span',{class:'doux'},'Son du clip :'),...pistes.map(x=>el('label',{},x.c,' '+x.p.nom))),
+    el('div',{class:'rang'},el('button',{class:'fort',onclick:seul(()=>faire(nom.value||ep.titre,deb.value,fin.value))},'Créer le clip'),
+      moments.length?el('button',{onclick:seul(async()=>{if(!confirm('Créer '+moments.length+' clip(s) de 40 secondes, un par moment fort ?'))return;
+        let ok=0;for(const m of moments)if(await faire(m.t,hms(m.s-10),hms(m.s+30)))ok++;
+        etat.textContent=ok+' clip(s) créé(s) sur '+moments.length+'.'})},'Un clip par moment fort'):null),
+    etat,el('div',{class:'doux'},'Qualité d’origine, rapide. Le clip peut commencer quelques secondes plus tôt que demandé. Avec OBS, la piste 1 contient souvent déjà tous les sons.'),liste,
+    el('div',{class:'rang'},el('span',{class:'doux'},'Vidéo d’origine : '+(i.taille/1e9).toFixed(2).replace('.',',')+' Go. Tes clips n’en dépendent pas : quand tu as fini, tu peux la supprimer toi-même.'),
+      el('button',{onclick:()=>api.montrer_original(ep.id)},'Montrer l’original')));
+  return{div,preparer:(s,t)=>{deb.value=hms(s-10);fin.value=hms(s+30);nom.value=t.slice(0,80);div.scrollIntoView({block:'center'});flash('Ajuste le début et la fin, puis « Créer le clip ».')}}}
+// Episode en cours : le texte arrive au fur et a mesure.
+let direct=null;
+function vueDirect(ep){const d=direct={id:ep.id,tour:0,n:0,m:0,etape:el('b',{},'Démarrage…'),jauge:el('progress',{max:100,value:0}),
+    dernier:el('div',{class:'doux'}),suit:el('input',{type:'checkbox',checked:true}),
+    moments:el('div',{class:'carte'},el('span',{class:'doux'},'Ils arriveront pendant le résumé, après la transcription.')),
+    texte:el('div',{class:'carte'})};
+  montrer(el('h2',{},ep.titre),el('div',{class:'carte'},d.etape,d.jauge,d.dernier),
+    el('h3',{},'Moments forts'),d.moments,el('h3',{},'Transcription en direct'),
+    el('label',{class:'doux'},d.suit,' Faire défiler avec le texte'),d.texte);
+  ici='direct:'+ep.id;return majDirect('')}
+async function majDirect(message){const d=direct,x=await api.direct(d.id,d.tour,d.n,d.m);
+  if(!x||d!==direct||ici!=='direct:'+d.id)return;
+  if(message){d.etape.textContent=message;const p=/(\d+) %/.exec(message);if(p)d.jauge.value=+p[1];else d.jauge.removeAttribute('value')}
+  if(x.tour!==d.tour){d.tour=x.tour;d.n=0;d.texte.replaceChildren()}
+  if(x.debut!==d.n)return;
+  let ligne=null;
+  for(const s of x.segments){ligne=el('div',{},el('span',{class:'heure'},s.heure),el('b',{},s.qui+' : '),s.texte);ligne.t=s.t;
+    let apres=d.texte.lastElementChild;while(apres&&apres.t>s.t)apres=apres.previousElementSibling;
+    if(apres)apres.after(ligne);else d.texte.prepend(ligne)}
+  d.n+=x.segments.length;
+  if(x.moments.length){if(!d.m)d.moments.replaceChildren();d.m+=x.moments.length;
+    d.moments.append(...x.moments.map(m=>el('div',{},el('span',{class:'heure'},m.heure),m.fait)))}
+  if(ligne){const s=x.segments[x.segments.length-1];d.dernier.textContent='Dernière phrase : '+s.heure+' — '+s.texte;
+    if(d.suit.checked)ligne.scrollIntoView({block:'end'})}}
+async function vueEpisode(id){const ep=await api.episode(id),r=ep.recap;if(ep.direct)return vueDirect(ep);
+  if(ep.etat==='transcription'){montrer(el('h2',{},ep.titre),el('div',{class:'carte'},el('b',{},'Transcription incomplète'),
+      el('div',{},'L’analyse a été interrompue. Voici le texte déjà obtenu. Pour la refaire en entier : File d’attente > Réessayer.'),
+      el('div',{class:'rang'},el('button',{onclick:vueAttente},'File d’attente'),el('button',{onclick:async()=>{
+        if(!confirm('Supprimer définitivement ce texte incomplet ? La vidéo n’est pas touchée.'))return;
+        if(await api.supprimer_incomplet(id)){await majListe();vueAttente()}}},'Supprimer ce texte'))),
+    el('div',{class:'carte'},...ep.segments.map(s=>el('div',{},el('span',{class:'heure'},s.heure),el('b',{},s.qui+' : '),s.texte))));ici='ep:'+id;return}
+  const clips=await partieClips(ep,r);
+  const ciseaux=(s,t)=>s===null?null:el('button',{class:'clip',onclick:()=>clips.preparer(s,t)},'Clip');
+  const titre=el('input',{type:'text',value:ep.titre}),
+    bref=el('textarea',{value:r?r.en_bref:''}),suite=el('textarea',{value:r?r.a_suivre:''});
+  const sauver=async()=>{await api.enregistrer_recap(id,titre.value,bref.value,suite.value);await majListe()};
+  const refaire=el('button',{onclick:async()=>{flash(await api.refaire_resume(id)?'Résumé lancé.':'Une analyse est déjà en cours.')}},r?'Refaire le résumé':'Faire le résumé');
+  const n=[titre];
+  if(r)n.push(el('h3',{},'En bref'),bref,el('h3',{},'Moments forts'),
+    el('div',{class:'carte'},...r.moments.map(m=>el('div',{},el('span',{class:'heure'},m.heure),m.fait,ciseaux(enS(m.heure),m.fait)))),
+    el('h3',{},'Intrigues'),el('div',{class:'carte'},...r.intrigues.map(i=>el('div',{},'• '+i))),
+    el('h3',{},'À suivre'),suite);
+  n.push(el('div',{class:'rang'},
+    r?el('button',{class:'fort',onclick:async()=>{await sauver();flash('Enregistré.')}},'Enregistrer'):null,
+    r?el('button',{onclick:async()=>{await sauver();if(confirm('Envoyer ce récap sur ton Discord ?'))flash(await api.discord(id))}},'Envoyer sur Discord'):null,
+    r?el('button',{onclick:async()=>{await sauver();const e=await api.episode(id);await navigator.clipboard.writeText(e.texte);flash('Copié.')}},'Copier'):null,
+    refaire),
+    el('h3',{},'Clips'),clips.div,
+    el('h3',{},'Transcription complète'),
+    el('div',{class:'carte'},...ep.segments.map(s=>el('div',{},el('span',{class:'heure'},s.heure),el('b',{},s.qui+' : '),s.texte,ciseaux(s.t,s.texte)))));
+  montrer(...n);ici='ep:'+id}
+async function vuePersos(){const l=await api.personnages();montrer(el('h2',{},'Personnages'),
+  ...(l.length?l.map(p=>el('div',{class:'carte'},el('b',{},p.nom),el('span',{class:'heure'},'  '+p.etat),el('div',{},p.info))):[el('p',{class:'doux'},'Aucun personnage pour le moment.')]))}
+function vueRecherche(){const q=el('input',{type:'text',placeholder:'Un nom, un lieu, une phrase…'}),res=el('div');
+  const go=async()=>{const l=await api.chercher(q.value);res.replaceChildren(...(l.length?l.map(x=>el('div',{class:'carte'},
+    el('div',{class:'doux'},x.titre),el('span',{class:'heure'},x.heure),el('b',{},x.qui+' : '),x.texte,
+    el('div',{},el('button',{onclick:()=>vueEpisode(x.id)},'Ouvrir')))):[el('p',{class:'doux'},'Rien trouvé.')]))};
+  q.onkeydown=e=>{if(e.key==='Enter')go()};
+  montrer(el('h2',{},'Rechercher'),el('div',{class:'rang'},q,el('button',{onclick:go},'Chercher')),res)}
+function vueRenommer(){const a=el('input',{type:'text',placeholder:'Mal écrit'}),b=el('input',{type:'text',placeholder:'Bonne écriture'});
+  montrer(el('h2',{},'Corriger un nom partout'),el('div',{class:'rang'},a,b,
+    el('button',{class:'fort',onclick:async()=>{if(!a.value.trim()||!b.value.trim())return;
+      if(!confirm('Remplacer « '+a.value+' » par « '+b.value+' » dans tous les épisodes ?'))return;
+      const n=await api.renommer(a.value,b.value);flash(n<0?'Attends la fin de l’analyse.':n+' remplacement(s).');await majListe()}},'Remplacer')))}
+async function vueReglages(){const r=await api.reglages(),champs={};
+  const champ=(cle,label,aide)=>{champs[cle]=el('input',{type:'text',value:r[cle]});return el('div',{},el('h3',{},label),champs[cle],el('div',{class:'doux'},aide))};
+  const liste=(cle,label,opts,aide)=>{champs[cle]=el('select',{},...opts.map(([v,t])=>el('option',{value:v},t)));
+    champs[cle].value=r[cle];return el('div',{},el('h3',{},label),champs[cle],el('div',{class:'doux'},aide))};
+  montrer(el('h2',{},'Réglages'),el('p',{class:'doux'},'Recherche des cartes graphiques…'));
+  const c=await api.cartes(),v=await api.version();
+  const options=[['auto','Automatique ('+c.auto+')'],...c.liste.map(x=>[x.cle,x.nom]),['cpu','Processeur (lent)']];
+  if(!options.some(o=>o[0]===r.carte))options.push([r.carte,r.carte.split('|').pop()+' (introuvable)']);
+  montrer(el('h2',{},'Réglages'),
+    champ('noms','Noms de tes personnages et lieux','Séparés par des virgules. Aide à bien les écrire.'),
+    champ('webhook','Webhook Discord','Paramètres du salon > Intégrations > Webhooks. Ne le partage pas.'),
+    liste('carte','Carte graphique',options,'Pour la transcription. Le résumé utilise la carte choisie par Ollama.'),
+    liste('modele_whisper','Modèle de transcription',[['turbo','turbo (rapide)'],['large-v3','large-v3 (plus précis, plus lent, 1 Go à télécharger)']],'Téléchargé à la prochaine analyse s’il manque.'),
+    champ('modele_ia','Modèle de résumé','qwen3.5:9b, ou qwen3.5:4b si c’est trop lent.'),
+    el('div',{class:'rang'},el('button',{class:'fort',onclick:async()=>{
+      await api.enregistrer_reglages(Object.fromEntries(Object.entries(champs).map(([k,v])=>[k,v.value])));flash('Enregistré.')}},'Enregistrer')),
+    el('h3',{},'Mise à jour'),el('div',{class:'carte'},el('div',{},'Version installée : '+v),
+      el('div',{class:'doux'},'Tes épisodes, clips, réglages et modèles sont conservés.'),
+      el('div',{class:'rang'},el('button',{class:'fort',onclick:majEnLigne},'Chercher une mise à jour'),
+        el('button',{onclick:async()=>finMaj(await api.mettre_a_jour())},'Installer depuis un zip'))))}
+function finMaj(m){if(!m)return;if(m.erreur){flash(m.erreur);return}
+  alert('Version '+m.version+' installée. Chroniques va redémarrer.');api.redemarrer()}
+async function majEnLigne(){flash('Recherche…');const m=await api.chercher_maj();
+  if(m.erreur){flash(m.erreur);return}
+  if(!m.version){flash('Tu as déjà la dernière version.');return}
+  if(occupe){flash('Version '+m.version+' disponible. Attends la fin de l’analyse pour l’installer.');return}
+  if(!confirm('Installer la version '+m.version+' ?\n\n'+m.notes))return;
+  finMaj(await api.mettre_a_jour_en_ligne())}
+async function demarrer(){api=window.pywebview.api;await majListe();vueNouveau();boucle()}
+window.addEventListener('pywebviewready',demarrer);
+</script></body></html>

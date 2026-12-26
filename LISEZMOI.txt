@@ -1,0 +1,46 @@
+﻿CHRONIQUES 2.2 - tes sessions RP résumées, sur ton PC
+
+Installation
+1. Extrais tout le zip dans un dossier simple (ex. Documents\Chroniques).
+2. Double-clique sur Chroniques.bat.
+   La première fois, il installe Python 3.12, Ollama et les modèles.
+   C'est long (plusieurs Go) : laisse la fenêtre ouverte.
+   S'il s'arrête, relance-le : il reprend.
+
+Utilisation
+- Double-clique sur Chroniques.bat, puis "Nouvel enregistrement".
+- Premier essai : prends un enregistrement COURT (5 à 10 minutes).
+- Ferme le jeu pendant l'analyse : elle a besoin de la carte graphique.
+
+Suivi en direct
+- L'épisode apparaît dans la liste dès le début : ouvre-le pour voir le texte arriver.
+- Si l'analyse est coupée, le texte déjà obtenu est gardé.
+
+Dossiers surveillés
+- File d'attente > Ajouter un dossier (ex. celui d'OBS).
+- Chaque nouvel enregistrement terminé est proposé : tu valides ou tu ignores.
+- Les fichiers validés passent l'un après l'autre. La file est gardée à la fermeture.
+- Chroniques doit être ouvert pour surveiller et analyser.
+
+Clips
+- Dans un épisode, "Clip" à côté d'un moment fort ou d'une réplique, puis
+  ajuste le début et la fin. Ou "Un clip par moment fort".
+- La vidéo d'origine doit encore être sur le PC.
+- Chaque clip est une vidéo à part, dans donnees\clips. Quand tes clips sont faits,
+  tu peux supprimer l'original. Chroniques ne le supprime jamais lui-même.
+
+Carte graphique
+- La transcription marche avec AMD, NVIDIA et Intel (pilote à jour, Vulkan).
+- Tu choisis la carte dans Réglages. Pour le résumé, Ollama choisit seul.
+- Si la carte échoue, la transcription reprend sur le processeur (plus lent).
+
+Mise à jour
+- Un bouton "Mettre à jour" apparaît à gauche quand une nouvelle version existe.
+  Pour ça, Chroniques interroge GitHub à l'ouverture. Rien de tes sessions n'est envoyé.
+- Sans internet : Réglages > Installer depuis un zip.
+- Tes épisodes (dossier "donnees") et les modèles sont conservés.
+
+En cas de problème
+- Envoie une capture d'écran et le fichier donnees\journal.log.
+
+La transcription utilise whisper.cpp (licence MIT, voir app\bin\LICENCES.txt).

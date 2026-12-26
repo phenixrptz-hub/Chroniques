@@ -1,0 +1,277 @@
+"""Moteur de Chroniques : resume, stockage, recherche, Discord."""
+import difflib
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+
+import composants
+import transcription
+from commun import DONNEES, version
+
+EPISODES = DONNEES / "episodes"
+REGLAGES = DONNEES / "reglages.json"
+DEFAUTS = {"modele_whisper": "turbo", "modele_ia": "qwen3.5:9b",
+           "carte": "auto", "webhook": "", "noms": ""}
+
+
+# ---------- stockage ----------
+def _ecrire(chemin, objet):
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    tmp = chemin.with_suffix(".tmp")
+    tmp.write_text(json.dumps(objet, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, chemin)
+
+
+def lire_reglages():
+    r = dict(DEFAUTS)
+    if REGLAGES.exists():
+        r.update(json.loads(REGLAGES.read_text(encoding="utf-8")))
+    return r
+
+
+def ecrire_reglages(nouveaux):
+    r = lire_reglages()
+    r.update({k: str(v).strip() for k, v in nouveaux.items() if k in DEFAUTS})
+    _ecrire(REGLAGES, r)
+    return r
+
+
+def chemin_episode(ident):
+    if not re.fullmatch(r"[0-9\-]+", ident):
+        raise ValueError("Identifiant invalide")
+    return EPISODES / f"{ident}.json"
+
+
+def lire_episode(ident):
+    return json.loads(chemin_episode(ident).read_text(encoding="utf-8"))
+
+
+def enregistrer_episode(ep):
+    _ecrire(chemin_episode(ep["id"]), ep)
+
+
+def tous_les_episodes():
+    if not EPISODES.exists():
+        return []
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(EPISODES.glob("*.json"))]
+
+
+def nouvel_id():
+    base = time.strftime("%Y%m%d-%H%M%S")
+    ident, n = base, 1
+    while chemin_episode(ident).exists():
+        n += 1
+        ident = f"{base}-{n}"
+    return ident
+
+
+def horodatage(s):
+    s = int(s)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+# ---------- transcription ----------
+def fusionner(segments):
+    """Trie par heure et retire les doublons (piste mixee + pistes separees)."""
+    segments = sorted(segments, key=lambda s: (s["t"], s["piste"]))
+    gardes = []
+    for s in segments:
+        double = None
+        for i in range(len(gardes) - 1, max(-1, len(gardes) - 15), -1):
+            g = gardes[i]
+            if g["piste"] != s["piste"] and abs(g["t"] - s["t"]) < 4 and difflib.SequenceMatcher(
+                    None, g["texte"].lower(), s["texte"].lower()).ratio() > 0.75:
+                double = i
+                break
+        if double is None:
+            gardes.append(s)
+        elif s["piste"] > gardes[double]["piste"]:
+            gardes[double] = s  # la piste separee dit mieux qui parle
+    return gardes
+
+
+def transcrire(fichier, pistes, reglages, progres, direct=None):
+    return fusionner(transcription.transcrire(fichier, pistes, reglages, progres, direct))
+
+
+# ---------- resume ----------
+def _appel_ollama(modele, consigne, texte, schema, dernier=False):
+    corps = {"model": modele, "stream": False, "think": False, "format": schema,
+             # apres le dernier appel, la carte graphique est liberee
+             "keep_alive": 0 if dernier else "10m",
+             "options": {"num_ctx": 8192, "temperature": 0.2},
+             "messages": [{"role": "system", "content": consigne},
+                          {"role": "user", "content": texte}]}
+    req = urllib.request.Request(composants.OLLAMA + "/api/chat", json.dumps(corps).encode(),
+                                 {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=1800) as r:
+            return json.loads(json.load(r)["message"]["content"])
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(f"Ollama a refusé ({e.code}) : {detail}")
+    except json.JSONDecodeError:
+        raise RuntimeError("L'IA a rendu un résumé illisible. Clique sur « Faire le résumé ».")
+    except OSError:
+        raise RuntimeError("Ollama ne répond plus. Clique sur « Faire le résumé » pour réessayer.")
+
+
+def _liste(props):
+    return {"type": "array", "items": {"type": "object", "properties": props,
+                                       "required": list(props)}}
+
+
+TXT = {"type": "string"}
+SCHEMA_NOTES = {"type": "object", "required": ["moments", "personnages"], "properties": {
+    "moments": _liste({"heure": TXT, "fait": TXT}),
+    "personnages": _liste({"nom": TXT, "info": TXT,
+                           "etat": {"type": "string", "enum": ["vivant", "mort", "en fuite", "inconnu"]}})}}
+SCHEMA_RECAP = {"type": "object", "required": ["titre", "en_bref", "intrigues", "a_suivre"],
+                "properties": {"titre": TXT, "en_bref": TXT, "a_suivre": TXT,
+                               "intrigues": {"type": "array", "items": TXT}}}
+REGLE = ("Tu travailles sur la transcription automatique d'une session de jeu de role (GTA RP). "
+         "Reponds en francais. N'invente rien : uniquement ce qui est dit. "
+         "La transcription contient des erreurs et des blagues hors jeu a ignorer. ")
+
+
+def decouper(segments, maximum=9000):
+    bloc, n = [], 0
+    for s in segments:
+        ligne = f"[{horodatage(s['t'])}] {s['qui']} : {s['texte']}"
+        if bloc and n + len(ligne) > maximum:
+            yield "\n".join(bloc)
+            bloc, n = [], 0
+        bloc.append(ligne)
+        n += len(ligne) + 1
+    if bloc:
+        yield "\n".join(bloc)
+
+
+def resumer(segments, reglages, progres, direct=None):
+    if not segments:
+        raise RuntimeError("Aucune parole détectée dans les pistes choisies.")
+    modele = reglages["modele_ia"]
+    composants.ollama_pret(modele, progres)
+    noms = f"Noms connus : {reglages['noms']}. " if reglages.get("noms") else ""
+    moments, persos = [], {}
+    blocs = list(decouper(segments))
+    for i, bloc in enumerate(blocs, 1):
+        progres(f"Résumé : partie {i}/{len(blocs)}")
+        r = _appel_ollama(modele, REGLE + noms +
+                          "Releve au maximum 4 moments importants (heure copiee telle quelle) "
+                          "et les personnages cites.", bloc, SCHEMA_NOTES)
+        moments += r.get("moments", [])
+        if direct:
+            direct.moments(moments)
+        for p in r.get("personnages", []):
+            if p.get("nom"):
+                ancien = persos.get(p["nom"].lower())
+                if ancien and p["etat"] == "inconnu":
+                    p["etat"] = ancien["etat"]
+                persos[p["nom"].lower()] = p
+    progres("Résumé : rédaction finale")
+    notes = [f"{m['heure']} {m['fait']}" for m in moments]
+    while len("\n".join(notes)) > 12000:  # reste dans la memoire du modele
+        notes = notes[::2]
+    final = _appel_ollama(modele, REGLE + noms +
+                          "A partir de ces notes, ecris : un titre court, un resume 'en_bref' "
+                          "de 3 a 5 phrases, les intrigues en cours et ce qui est 'a_suivre'.",
+                          "\n".join(notes), SCHEMA_RECAP, dernier=True)
+    final["moments"] = moments
+    final["personnages"] = list(persos.values())
+    return final
+
+
+# ---------- corrections, recherche, partage ----------
+def renommer(ancien, nouveau):
+    """Corrige un nom dans tous les episodes. Retourne le nombre de remplacements."""
+    ancien, nouveau = ancien.strip(), nouveau.strip()
+    if not ancien or not nouveau:
+        return 0
+    motif = re.compile(rf"(?<!\w){re.escape(ancien)}(?!\w)", re.IGNORECASE)
+    total = 0
+
+    def passer(v):
+        nonlocal total
+        if isinstance(v, str):
+            v, n = motif.subn(lambda _: nouveau, v)
+            total += n
+            return v
+        if isinstance(v, list):
+            return [passer(x) for x in v]
+        if isinstance(v, dict):
+            return {k: (x if k in ("id", "fichier", "date", "heure", "etat") else passer(x)) for k, x in v.items()}
+        return v
+
+    for ep in tous_les_episodes():
+        enregistrer_episode(passer(ep))
+    return total
+
+
+def chercher(mot):
+    mot = mot.strip().lower()
+    res = []
+    for ep in reversed(tous_les_episodes()):
+        for s in ep.get("segments", []):
+            if mot and mot in s["texte"].lower():
+                res.append({"id": ep["id"], "titre": ep["titre"], "heure": horodatage(s["t"]),
+                            "qui": s["qui"], "texte": s["texte"]})
+                if len(res) >= 100:
+                    return res
+    return res
+
+
+def personnages():
+    cartes = {}
+    for ep in tous_les_episodes():
+        for p in (ep.get("recap") or {}).get("personnages", []):
+            cle = p["nom"].lower()
+            c = cartes.setdefault(cle, {"nom": p["nom"], "etat": "inconnu", "info": ""})
+            c["nom"], c["info"] = p["nom"], p["info"]
+            if p["etat"] != "inconnu":
+                c["etat"] = p["etat"]
+    return sorted(cartes.values(), key=lambda c: c["nom"].lower())
+
+
+def texte_recap(ep):
+    r = ep.get("recap")
+    if not r:
+        return ""
+    lignes = [f"**{ep['titre']}**", "", "**En bref** : " + r["en_bref"], ""]
+    lignes += [f"`{m['heure']}` {m['fait']}" for m in r["moments"]]
+    if r["intrigues"]:
+        lignes += ["", "**Intrigues**"] + [f"- {i}" for i in r["intrigues"]]
+    lignes += ["", "**À suivre** : " + r["a_suivre"]]
+    return "\n".join(lignes)
+
+
+def morceaux(texte, taille=1900):
+    bloc = ""
+    for ligne in texte.split("\n"):
+        while len(ligne) > taille:
+            if bloc:
+                yield bloc
+                bloc = ""
+            yield ligne[:taille]
+            ligne = ligne[taille:]
+        if len(bloc) + len(ligne) + 1 > taille:
+            yield bloc
+            bloc = ""
+        bloc += ligne + "\n"
+    if bloc.strip():
+        yield bloc
+
+
+def envoyer_discord(texte, webhook):
+    if not webhook.startswith(("https://discord.com/api/webhooks/",
+                               "https://discordapp.com/api/webhooks/")):
+        raise RuntimeError("Ajoute l'adresse du webhook Discord dans les Réglages.")
+    for m in morceaux(texte):
+        corps = json.dumps({"content": m, "allowed_mentions": {"parse": []}}).encode()
+        req = urllib.request.Request(webhook, corps, {"Content-Type": "application/json",
+                                                      "User-Agent": "Chroniques/" + version()})
+        urllib.request.urlopen(req, timeout=30).close()
+        time.sleep(0.5)
