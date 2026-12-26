@@ -247,7 +247,7 @@ class Api:
             return False
         ep = moteur.lire_episode(ident)
         ep["fichier"] = r[0]
-        ep["cree"] = ep.get("cree") or moteur.date_fichier(r[0])
+        ep["cree"] = moteur.date_nom(r[0]) or ep.get("cree") or moteur.date_fichier(r[0])
         moteur.enregistrer_episode(ep)
         return True
 

@@ -1,4 +1,5 @@
 """Moteur de Chroniques : resume, stockage, recherche, Discord."""
+import datetime
 import difflib
 import json
 import os
@@ -81,8 +82,27 @@ def tous_les_episodes():
     return sorted(eps, key=lambda e: (enregistre_le(e), e["id"]))  # du plus ancien au plus recent
 
 
+DATE_NOM = re.compile(r"(?<!\d)(20\d\d)[-_.]?(\d\d)[-_.]?(\d\d)(?:[ T_.-]+)"
+                      r"(\d\d)[-_.h]?(\d\d)(?:[-_.m]?(\d\d))?(?!\d)")
+
+
+def date_nom(chemin):
+    """Date ecrite dans le nom par OBS (2026-09-21 17-05-21.mkv), sinon None."""
+    m = DATE_NOM.search(os.path.basename(chemin))
+    if not m:
+        return None
+    try:
+        t = datetime.datetime(*(int(x or 0) for x in m.groups())).timestamp()
+    except (ValueError, OSError):
+        return None
+    return t if t < time.time() + 86400 else None
+
+
 def date_fichier(chemin):
-    """Date d'enregistrement d'une video, ou None si elle n'est plus la."""
+    """Date de debut d'une video : celle de son nom, sinon celle du fichier. None si inconnue."""
+    t = date_nom(chemin)
+    if t:
+        return t
     try:
         st = os.stat(chemin)
     except OSError:
@@ -101,10 +121,10 @@ def enregistre_le(ep):
 
 
 def dater_episodes():
-    """Ajoute la date d'enregistrement aux episodes des versions precedentes."""
+    """Date les episodes des versions precedentes. La date du nom passe avant celle du fichier."""
     for ep in tous_les_episodes():
-        cree = None if ep.get("cree") else date_fichier(ep["fichier"])
-        if cree:
+        cree = date_nom(ep["fichier"]) or ep.get("cree") or date_fichier(ep["fichier"])
+        if cree and cree != ep.get("cree"):
             ep["cree"] = cree
             enregistrer_episode(ep)
 

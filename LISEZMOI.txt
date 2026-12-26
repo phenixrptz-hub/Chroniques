@@ -1,4 +1,4 @@
-﻿CHRONIQUES 2.4 - tes sessions RP résumées, sur ton PC
+﻿CHRONIQUES 2.4.1 - tes sessions RP résumées, sur ton PC
 
 Installation
 1. Extrais tout le zip dans un dossier simple (ex. Documents\Chroniques).
@@ -23,7 +23,7 @@ Dossiers surveillés
 - Chroniques doit être ouvert pour surveiller et analyser.
 
 Ordre des épisodes
-- Ils sont numérotés selon la date de création des vidéos, même analysés dans le désordre.
+- Ils sont numérotés selon la date écrite dans le nom de la vidéo (OBS), sinon celle du fichier, même analysés dans le désordre.
 - Le petit bouton "1 → 9" inverse l'ordre de la liste.
 
 Vidéo

@@ -48,8 +48,7 @@ def _enregistrements(dossier):
                 except OSError:
                     pass
     # du plus ancien au plus recent, pour les proposer dans l'ordre
-    return dict(sorted(res.items(), key=lambda x: min(
-        getattr(x[1], "st_birthtime", x[1].st_ctime), x[1].st_mtime)))
+    return dict(sorted(res.items(), key=lambda x: moteur.date_fichier(x[0]) or x[1].st_mtime))
 
 
 class Attente:
