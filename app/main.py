@@ -122,6 +122,7 @@ class Api:
             # L'episode existe des le debut ; "etat" est retire quand le texte est complet.
             ep = {"id": ident, "titre": e["titre"], "fichier": e["chemin"],
                   "date": time.strftime("%d/%m/%Y"), "segments": [], "recap": None,
+                  "cree": moteur.date_fichier(e["chemin"]),
                   "etat": "transcription"}
             moteur.enregistrer_episode(ep)
             self._attente.noter_episode(e["id"], ident, False)
@@ -246,6 +247,7 @@ class Api:
             return False
         ep = moteur.lire_episode(ident)
         ep["fichier"] = r[0]
+        ep["cree"] = ep.get("cree") or moteur.date_fichier(r[0])
         moteur.enregistrer_episode(ep)
         return True
 
@@ -264,9 +266,16 @@ class Api:
     def episodes(self):
         d = self._direct
         en_cours = d.id if d else ""
-        return [{"id": e["id"], "titre": e["titre"], "date": e["date"],
+        liste = [{"id": e["id"], "numero": n, "titre": e["titre"],
+                 "date": time.strftime("%d/%m/%Y %H:%M", time.localtime(moteur.enregistre_le(e))),
                  "direct": e["id"] == en_cours, "incomplet": e.get("etat") == "transcription"}
-                for e in reversed(moteur.tous_les_episodes())]
+                for n, e in enumerate(moteur.tous_les_episodes(), 1)]
+        return liste if moteur.lire_reglages()["ordre"] == "ancien" else liste[::-1]
+
+    def changer_ordre(self):
+        ordre = "recent" if moteur.lire_reglages()["ordre"] == "ancien" else "ancien"
+        moteur.ecrire_reglages({"ordre": ordre})
+        return ordre
 
     def episode(self, ident):
         ep = moteur.lire_episode(ident)
@@ -365,6 +374,10 @@ if __name__ == "__main__":
     api._fenetre = webview.create_window(
         "Chroniques", str(Path(__file__).parent / "ui" / "index.html"),
         js_api=api, width=1100, height=760, min_size=(800, 560))
+    try:
+        moteur.dater_episodes()
+    except Exception:
+        journal.exception("Dates des episodes")
     video.demarrer()
     api._demarrer()
     webview.start()

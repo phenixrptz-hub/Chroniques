@@ -47,7 +47,9 @@ def _enregistrements(dossier):
                     res[e.path] = os.stat(e.path)
                 except OSError:
                     pass
-    return res
+    # du plus ancien au plus recent, pour les proposer dans l'ordre
+    return dict(sorted(res.items(), key=lambda x: min(
+        getattr(x[1], "st_birthtime", x[1].st_ctime), x[1].st_mtime)))
 
 
 class Attente:

@@ -28,7 +28,7 @@ progress{display:block;width:100%;height:10px;margin:10px 0;accent-color:var(--o
 <button onclick="vueRenommer()">Corriger un nom</button>
 <button onclick="vueReglages()">R&eacute;glages</button>
 <button id="navmaj" class="fort" style="display:none" onclick="majEnLigne()"></button>
-<h3>&Eacute;pisodes</h3><div id="liste" style="display:flex;flex-direction:column;gap:6px"></div>
+<div class="rang" style="justify-content:space-between;margin:12px 0 0"><h3 style="margin:0">&Eacute;pisodes</h3><button id="ordre" class="clip" title="Changer l’ordre" onclick="api.changer_ordre().then(majListe)"></button></div><div id="liste" style="display:flex;flex-direction:column;gap:6px"></div>
 </nav>
 <main id="vue"></main><div id="barre"></div>
 <script>
@@ -42,7 +42,8 @@ function montrer(...n){ici='';for(const v of vue.querySelectorAll('video')){v.pa
 function info(msg){barre.textContent=msg;barre.style.display=msg?'block':'none'}
 function flash(msg){info(msg);avis=Date.now()+3500;setTimeout(()=>{if(Date.now()>=avis-50&&!occupe)info('')},3500)}
 async function majListe(){const l=await api.episodes();
-  document.getElementById('liste').replaceChildren(...l.map(e=>el('button',{class:'ep',onclick:()=>vueEpisode(e.id)},e.titre,el('div',{class:e.direct?'heure':'doux'},e.direct?'● En direct':e.incomplet?e.date+' · incomplet':e.date))))}
+  document.getElementById('ordre').textContent=(await api.reglages()).ordre==='ancien'?'1 → 9':'9 → 1';
+  document.getElementById('liste').replaceChildren(...l.map(e=>el('button',{class:'ep',onclick:()=>vueEpisode(e.id)},el('span',{class:'heure'},e.numero+'.'),e.titre,el('div',{class:e.direct?'heure':'doux'},e.direct?'● En direct':e.incomplet?e.date+' · incomplet':e.date))))}
 function vueNouveau(){choix=null;montrer(el('h2',{},'Nouvel enregistrement'),
   el('p',{class:'doux'},'Choisis une vidéo ou un fichier audio (MKV, MP4, MP3...). Tout reste sur ton PC.'),
   el('button',{class:'fort',onclick:choisir},'Choisir un fichier'),el('div',{id:'detail'}))}

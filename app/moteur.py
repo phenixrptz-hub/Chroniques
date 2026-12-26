@@ -3,6 +3,7 @@ import difflib
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -14,21 +15,41 @@ from commun import DONNEES, version
 EPISODES = DONNEES / "episodes"
 REGLAGES = DONNEES / "reglages.json"
 DEFAUTS = {"modele_whisper": "turbo", "modele_ia": "qwen3.5:9b",
-           "carte": "auto", "webhook": "", "noms": ""}
+           "carte": "auto", "ordre": "ancien", "webhook": "", "noms": ""}
 
 
 # ---------- stockage ----------
+_verrou = threading.Lock()
+
+
+def _patienter(action):
+    """Sous Windows, un fichier peut etre occupe un instant (antivirus, lecture en cours)."""
+    for essai in range(40):
+        try:
+            return action()
+        except PermissionError:
+            if essai == 39:
+                raise
+            time.sleep(0.05)
+
+
 def _ecrire(chemin, objet):
+    texte = json.dumps(objet, ensure_ascii=False, indent=1)
     chemin.parent.mkdir(parents=True, exist_ok=True)
     tmp = chemin.with_suffix(".tmp")
-    tmp.write_text(json.dumps(objet, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, chemin)
+    with _verrou:
+        _patienter(lambda: tmp.write_text(texte, encoding="utf-8"))
+        _patienter(lambda: os.replace(tmp, chemin))
+
+
+def _lire(chemin):
+    return json.loads(_patienter(lambda: chemin.read_text(encoding="utf-8")))
 
 
 def lire_reglages():
     r = dict(DEFAUTS)
     if REGLAGES.exists():
-        r.update(json.loads(REGLAGES.read_text(encoding="utf-8")))
+        r.update(_lire(REGLAGES))
     return r
 
 
@@ -46,7 +67,7 @@ def chemin_episode(ident):
 
 
 def lire_episode(ident):
-    return json.loads(chemin_episode(ident).read_text(encoding="utf-8"))
+    return _lire(chemin_episode(ident))
 
 
 def enregistrer_episode(ep):
@@ -56,7 +77,36 @@ def enregistrer_episode(ep):
 def tous_les_episodes():
     if not EPISODES.exists():
         return []
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(EPISODES.glob("*.json"))]
+    eps = [_lire(p) for p in EPISODES.glob("*.json")]
+    return sorted(eps, key=lambda e: (enregistre_le(e), e["id"]))  # du plus ancien au plus recent
+
+
+def date_fichier(chemin):
+    """Date d'enregistrement d'une video, ou None si elle n'est plus la."""
+    try:
+        st = os.stat(chemin)
+    except OSError:
+        return None
+    # Une copie recoit une nouvelle date de creation mais garde sa date de modification.
+    return min(getattr(st, "st_birthtime", st.st_ctime), st.st_mtime)
+
+
+def enregistre_le(ep):
+    if ep.get("cree"):
+        return ep["cree"]
+    try:  # video disparue avant la version 2.4 : date de l'analyse
+        return time.mktime(time.strptime(ep["id"][:15], "%Y%m%d-%H%M%S"))
+    except ValueError:
+        return 0
+
+
+def dater_episodes():
+    """Ajoute la date d'enregistrement aux episodes des versions precedentes."""
+    for ep in tous_les_episodes():
+        cree = None if ep.get("cree") else date_fichier(ep["fichier"])
+        if cree:
+            ep["cree"] = cree
+            enregistrer_episode(ep)
 
 
 def nouvel_id():
