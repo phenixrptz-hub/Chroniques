@@ -38,11 +38,12 @@ Clips
   tu peux supprimer l'original. Chroniques ne le supprime jamais lui-même.
 
 Personnages
-- Clique sur un personnage pour corriger son nom, son état, son numéro de
-  téléphone ou sa description. Un numéro ne sert qu'à un seul personnage.
+- Clique sur un personnage pour remplir son entreprise, son grade et son
+  numéro de téléphone, ou corriger son nom, son état et sa description. Un numéro ne sert qu'à un seul personnage.
 - États : en vie, mort, en cavale, parti de la ville, inconnu.
 - En dessous : les épisodes et les heures où son nom est prononcé. Clique pour y aller.
-- Deux fiches pour la même personne ? Donne-leur le même nom : elles se réunissent.
+- Deux fiches pour la même personne ? Ouvre la bonne, puis "Fusionner avec une autre fiche".
+- "Aussi appelé" : les autres noms de la personne. Efface un nom pour le séparer.
 
 Carte graphique
 - La transcription marche avec AMD, NVIDIA et Intel (pilote à jour, Vulkan).

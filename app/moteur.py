@@ -18,6 +18,7 @@ EPISODES = DONNEES / "episodes"
 REGLAGES = DONNEES / "reglages.json"
 PERSOS = DONNEES / "personnages.json"  # corrections faites a la main
 ETATS = ("en vie", "mort", "en cavale", "parti de la ville", "inconnu")
+SAISIS = ("tel", "entreprise", "grade")  # remplis a la main seulement
 ANCIENS_ETATS = {"vivant": "en vie", "en fuite": "en cavale"}  # avant la 2.5.1
 DEFAUTS = {"modele_whisper": "turbo", "modele_ia": "qwen3.5:9b",
            "carte": "auto", "ordre": "ancien", "webhook": "", "noms": ""}
@@ -269,15 +270,20 @@ def renommer(ancien, nouveau):
     ancien, nouveau = ancien.strip(), nouveau.strip()
     if not ancien or not nouveau:
         return 0
-    motif = re.compile(rf"(?<!\w){re.escape(ancien)}(?!\w)", re.IGNORECASE)
+    cherche = re.escape(ancien)
+    if ancien.lower() in nouveau.lower():  # Alan -> Alan Smith : ne pas ecrire « Alan Smith Smith »
+        cherche = f"{re.escape(nouveau)}|{cherche}"
+    motif = re.compile(rf"(?<!\w)(?:{cherche})(?!\w)", re.IGNORECASE)
     total = 0
 
-    def passer(v):
+    def mettre(m):
         nonlocal total
+        total += m[0] != nouveau
+        return nouveau
+
+    def passer(v):
         if isinstance(v, str):
-            v, n = motif.subn(lambda _: nouveau, v)
-            total += n
-            return v
+            return motif.sub(mettre, v)
         if isinstance(v, list):
             return [passer(x) for x in v]
         if isinstance(v, dict):
@@ -288,15 +294,24 @@ def renommer(ancien, nouveau):
         enregistrer_episode(passer(ep))
     # les corrections faites a la main suivent le nouveau nom
     avant, apres = _corrections(), {}
+    liens = _liens(avant)
     for cle, c in avant.items():
         nom = motif.sub(lambda _: nouveau, c["nom"])
         if nom == c["nom"]:
             apres[cle] = c
     for c in avant.values():
         nom = motif.sub(lambda _: nouveau, c["nom"])
-        reste = apres.setdefault(nom.lower(), {**c, "nom": nom})
-        if c.get("tel"):  # deux fiches reunies : le numero n'est pas perdu
-            reste.setdefault("tel", c["tel"])
+        cle = nom.lower()
+        if liens.get(cle) in apres:
+            cle = liens[cle]
+        reste = apres.setdefault(cle, {**c, "nom": nom})
+        if reste.get("alias") or c.get("alias"):
+            reste["alias"] = _sans_double(reste.get("alias", []) + c.get("alias", []), cle)
+        # deux fiches reunies : le numero et le poste (entreprise + grade) completent les vides
+        poste = any(reste.get(k) for k in ("entreprise", "grade"))
+        for k in SAISIS:
+            if c.get(k) and (k == "tel" or not poste):
+                reste.setdefault(k, c[k])
     if apres != avant:
         _ecrire(PERSOS, apres)
     return total
@@ -323,12 +338,29 @@ def _corrections():
     return tout
 
 
+def _liens(corrections):
+    """{autre nom en minuscules: cle de la fiche principale}."""
+    return {a.lower(): cle for cle, c in corrections.items() for a in c.get("alias", [])}
+
+
+def _sans_double(noms, cle):
+    """Retire les doublons, les vides et le nom de la fiche elle-meme."""
+    vus = {}
+    for n in noms:
+        n = " ".join(n.split())
+        if n and n.lower() != cle:
+            vus.setdefault(n.lower(), n)
+    return list(vus.values())
+
+
 def _personnages_auto():
     """{nom en minuscules: fiche} d'apres les resumes, du plus ancien au plus recent."""
-    cartes = {}
+    cartes, liens = {}, _liens(_corrections())
     for ep in tous_les_episodes():
-        for p in (ep.get("recap") or {}).get("personnages", []):
-            cle = p["nom"].lower()
+        # dans un meme episode, le nom principal passe apres ses autres noms : il l'emporte
+        for p in sorted((ep.get("recap") or {}).get("personnages", []),
+                        key=lambda p: p["nom"].lower() not in liens):
+            cle = liens.get(p["nom"].lower(), p["nom"].lower())
             c = cartes.setdefault(cle, {"nom": p["nom"], "etat": "inconnu", "info": ""})
             c["nom"], c["info"] = p["nom"], p["info"]
             if p["etat"] != "inconnu":
@@ -345,7 +377,9 @@ def personnages():
         else:
             cartes[cle] = {"etat": "inconnu", "info": "", **cartes.get(cle, {}), **c}
     for c in cartes.values():
-        c.setdefault("tel", "")
+        for k in SAISIS:
+            c.setdefault(k, "")
+        c.setdefault("alias", [])
     return sorted(cartes.values(), key=lambda c: c["nom"].lower())
 
 
@@ -362,32 +396,102 @@ def _chiffres(tel):
     return re.sub(r"\W", "", tel).lower()
 
 
-def modifier_personnage(ancien, nouveau, etat, info, tel=None):
+def modifier_personnage(ancien, nouveau, etat, info, tel=None, alias=None, entreprise=None, grade=None):
     """Corrige une fiche. Un nouveau nom est remplace dans tous les episodes. Rend le nom final.
 
-    tel=None garde le numero actuel ; un numero n'appartient qu'a un personnage."""
+    Une valeur a None garde ce qui est deja sur la fiche. Un numero n'appartient qu'a un personnage.
+    alias : autres noms de la personne. Si l'un d'eux a deja sa fiche, elle est reunie a celle-ci ;
+    ses corrections sont mises de cote pour pouvoir les separer."""
     nouveau, info = " ".join(nouveau.split()), info.strip()
     if not nouveau:
         raise RuntimeError("Le nom ne peut pas être vide.")
     if etat not in ETATS:
         raise RuntimeError("État inconnu.")
     fiches = {c["nom"].lower(): c for c in personnages()}
-    actuel = fiches.get(ancien.lower(), {}).get("tel", "")
-    tel = actuel if tel is None else " ".join(tel.split())
+    liens = _liens(_corrections())
+    vieille, cle = ancien.lower(), nouveau.lower()
+    fiche, cible = fiches.get(vieille, {}), fiches.get(cle, {}) if cle != vieille else {}
+
+    avant = fiche.get("alias", [])
+    voulu = _sans_double(avant if alias is None else alias, vieille)
+    if cle != vieille:
+        voulu = _sans_double(voulu + cible.get("alias", []) + [ancien], cle)
+    miens = {vieille, cle}
+    for nom in [nouveau] + voulu:
+        if liens.get(nom.lower(), cle) not in miens:
+            raise RuntimeError(f"« {nom} » est déjà un autre nom de {fiches_nom(liens[nom.lower()])}.")
+    reunis = {a.lower() for a in voulu}
+
+    tel = fiche.get("tel", "") if tel is None else " ".join(tel.split())
+    poste = {k: fiche.get(k, "") if v is None else " ".join(v.split())
+             for k, v in (("entreprise", entreprise), ("grade", grade))}
     if tel and not re.search(r"\d", tel):
         raise RuntimeError("Ce numéro de téléphone ne contient aucun chiffre.")
-    if not tel and nouveau.lower() != ancien.lower():  # reunion avec une fiche qui a un numero
-        tel = fiches.get(nouveau.lower(), {}).get("tel", "")
-    for cle, c in fiches.items():
-        if tel and cle not in (ancien.lower(), nouveau.lower()) and _chiffres(c["tel"]) == _chiffres(tel):
+    for autre in [cible] + [fiches.get(a.lower(), {}) for a in voulu if a.lower() != vieille]:
+        tel = tel or autre.get("tel", "")  # reunion avec une fiche qui a un numero
+        if not any(poste.values()):  # le grade va avec son entreprise
+            poste = {k: autre.get(k, "") for k in poste}
+    for autre, c in fiches.items():
+        if tel and autre not in miens | reunis and _chiffres(c["tel"]) == _chiffres(tel):
             raise RuntimeError(f"Ce numéro est déjà celui de {c['nom']}.")
+
     if nouveau != ancien:
         renommer(ancien, nouveau)
-    auto = _personnages_auto().get(nouveau.lower())
-    # seul ce qui differe est garde : le reste continue de suivre les nouveaux episodes
-    champs = {k: v for k, v in (("etat", etat), ("info", info)) if not auto or auto[k] != v}
-    _garder_correction(nouveau, {**champs, "tel": tel} if tel else champs)
+    tout = _corrections()
+    moi = tout.pop(cle, {})
+    cote = moi.get("avant", {})
+    # noms retires : leur fiche revient comme avant la reunion
+    for nom in avant:
+        rendu = cote.pop(nom.lower(), None) if nom.lower() not in reunis else None
+        if rendu:
+            tout[nom.lower()] = rendu
+            partis = {a.lower() for a in rendu.get("alias", [])}
+            voulu = [a for a in voulu if a.lower() not in partis]
+            for k in ("etat", "info", "tel"):
+                if rendu.get(k) and moi.get(k) == rendu[k]:
+                    moi.pop(k)
+                    if k == "tel" and _chiffres(tel) == _chiffres(rendu[k]):
+                        tel = ""
+            for k in poste:
+                if rendu.get(k) and moi.get(k) == rendu[k] == poste[k]:
+                    poste[k] = ""
+    # noms ajoutes : leurs corrections completent celles de cette fiche
+    for nom in list(voulu):
+        autre = tout.pop(nom.lower(), None)
+        if autre:
+            cote[nom.lower()] = autre
+            voulu += autre.get("alias", [])
+            for k in ("etat", "info"):
+                if autre.get(k):
+                    moi.setdefault(k, autre[k])
+    voulu = _sans_double(voulu, cle)
+    neuf = {k: v for k, v in (("tel", tel), *poste.items(), ("alias", voulu), ("avant", cote)) if v}
+    tout[cle] = {"nom": nouveau, **neuf}
+    _ecrire(PERSOS, tout)
+
+    # seul ce qui a ete change a la main est garde : le reste suit les nouveaux episodes
+    auto = _personnages_auto().get(cle)
+    for k, v in (("etat", etat), ("info", info)):
+        v = v if cible or v != fiche.get(k) else moi.get(k)
+        if v is not None and (not auto or auto[k] != v):
+            neuf[k] = v
+    _garder_correction(nouveau, neuf)
     return nouveau
+
+
+def fiches_nom(cle):
+    return _corrections().get(cle, {}).get("nom", cle)
+
+
+def fusionner_personnages(principal, autre):
+    """Range la fiche « autre » dans « principal ». Rien n'est change dans les episodes."""
+    fiches = {c["nom"].lower(): c for c in personnages()}
+    a, b = fiches.get(principal.lower()), fiches.get(autre.strip().lower())
+    if not a or not b:
+        raise RuntimeError("Choisis une fiche de la liste.")
+    if a is b:
+        raise RuntimeError("Choisis une autre fiche que celle-ci.")
+    return modifier_personnage(a["nom"], a["nom"], a["etat"], a["info"], None, a["alias"] + [b["nom"]])
 
 
 def retirer_personnage(nom):
@@ -400,13 +504,13 @@ def personnages_retires():
 
 def remettre_personnage(nom):
     c = _corrections().get(nom.lower(), {})
-    _garder_correction(nom, {k: v for k, v in c.items() if k in ("etat", "info", "tel")})
+    _garder_correction(nom, {k: v for k, v in c.items() if k not in ("nom", "cache")})
 
 
 def annuler_corrections(nom):
-    """Reprend l'etat et la description de l'IA. Le numero, saisi a la main, est garde."""
-    tel = _corrections().get(nom.lower(), {}).get("tel")
-    _garder_correction(nom, {"tel": tel} if tel else None)
+    """Reprend l'etat et la description de l'IA. Le reste de la fiche est garde."""
+    c = _corrections().get(nom.lower(), {})
+    _garder_correction(nom, {k: v for k, v in c.items() if k in SAISIS + ("alias", "avant")})
 
 
 def _plat(texte):
@@ -420,7 +524,9 @@ def fiche_personnage(nom):
     carte = next((c for c in personnages() if c["nom"].lower() == cle), None)
     if not carte:
         return None
-    motif = re.compile(rf"(?<!\w){re.escape(_plat(nom))}(?!\w)")
+    liens = _liens(_corrections())
+    noms = sorted({_plat(n) for n in [nom] + carte["alias"]}, key=len, reverse=True)
+    motif = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, noms))})(?!\w)")
     eps = []
     for numero, ep in enumerate(tous_les_episodes(), 1):
         recap = ep.get("recap") or {}
@@ -428,9 +534,10 @@ def fiche_personnage(nom):
                  if motif.search(_plat(m["fait"]))]
         phrases = [{"t": s["t"], "heure": horodatage(s["t"]), "qui": s["qui"], "texte": s["texte"]}
                    for s in ep.get("segments", []) if motif.search(_plat(s["texte"]))]
-        resume = next((p["info"] for p in recap.get("personnages", []) if p["nom"].lower() == cle), None)
-        if forts or phrases or resume is not None:
-            eps.append({"id": ep["id"], "numero": numero, "titre": ep["titre"], "info": resume or "",
+        infos = [p["info"] for p in recap.get("personnages", [])
+                 if liens.get(p["nom"].lower(), p["nom"].lower()) == cle]
+        if forts or phrases or infos:
+            eps.append({"id": ep["id"], "numero": numero, "titre": ep["titre"], "info": " ".join(infos),
                         "date": time.strftime("%d/%m/%Y", time.localtime(enregistre_le(ep))),
                         "forts": forts, "phrases": phrases})
     c = _corrections().get(cle, {})
