@@ -1,4 +1,4 @@
-﻿CHRONIQUES 2.4.1 - tes sessions RP résumées, sur ton PC
+﻿CHRONIQUES 2.5 - tes sessions RP résumées, sur ton PC
 
 Installation
 1. Extrais tout le zip dans un dossier simple (ex. Documents\Chroniques).
@@ -36,6 +36,11 @@ Clips
 - La vidéo d'origine doit encore être sur le PC.
 - Chaque clip est une vidéo à part, dans donnees\clips. Quand tes clips sont faits,
   tu peux supprimer l'original. Chroniques ne le supprime jamais lui-même.
+
+Personnages
+- Clique sur un personnage pour corriger son nom, son état ou sa description.
+- En dessous : les épisodes et les heures où son nom est prononcé. Clique pour y aller.
+- Deux fiches pour la même personne ? Donne-leur le même nom : elles se réunissent.
 
 Carte graphique
 - La transcription marche avec AMD, NVIDIA et Intel (pilote à jour, Vulkan).

@@ -301,8 +301,31 @@ class Api:
     def chercher(self, mot):
         return moteur.chercher(mot)
 
+    def noms_trouves(self):
+        return moteur.noms_trouves()
+
     def personnages(self):
-        return moteur.personnages()
+        return {"liste": moteur.personnages(), "retires": moteur.personnages_retires()}
+
+    def personnage(self, nom):
+        return moteur.fiche_personnage(nom)
+
+    def modifier_personnage(self, ancien, nouveau, etat, info):
+        if self._etat["occupe"] and ancien != nouveau.strip():
+            return {"erreur": "Attends la fin de l’analyse pour changer un nom."}
+        try:
+            return {"nom": moteur.modifier_personnage(ancien, nouveau, etat, info)}
+        except RuntimeError as e:
+            return {"erreur": str(e)}
+
+    def retirer_personnage(self, nom):
+        moteur.retirer_personnage(nom)
+
+    def remettre_personnage(self, nom):
+        moteur.remettre_personnage(nom)
+
+    def annuler_corrections(self, nom):
+        moteur.annuler_corrections(nom)
 
     def reglages(self):
         return moteur.lire_reglages()

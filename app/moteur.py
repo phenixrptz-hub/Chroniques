@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 
@@ -15,6 +16,8 @@ from commun import DONNEES, version
 
 EPISODES = DONNEES / "episodes"
 REGLAGES = DONNEES / "reglages.json"
+PERSOS = DONNEES / "personnages.json"  # corrections faites a la main
+ETATS = ("vivant", "mort", "en fuite", "inconnu")
 DEFAUTS = {"modele_whisper": "turbo", "modele_ia": "qwen3.5:9b",
            "carte": "auto", "ordre": "ancien", "webhook": "", "noms": ""}
 
@@ -198,7 +201,7 @@ TXT = {"type": "string"}
 SCHEMA_NOTES = {"type": "object", "required": ["moments", "personnages"], "properties": {
     "moments": _liste({"heure": TXT, "fait": TXT}),
     "personnages": _liste({"nom": TXT, "info": TXT,
-                           "etat": {"type": "string", "enum": ["vivant", "mort", "en fuite", "inconnu"]}})}}
+                           "etat": {"type": "string", "enum": list(ETATS)}})}}
 SCHEMA_RECAP = {"type": "object", "required": ["titre", "en_bref", "intrigues", "a_suivre"],
                 "properties": {"titre": TXT, "en_bref": TXT, "a_suivre": TXT,
                                "intrigues": {"type": "array", "items": TXT}}}
@@ -278,6 +281,17 @@ def renommer(ancien, nouveau):
 
     for ep in tous_les_episodes():
         enregistrer_episode(passer(ep))
+    # les corrections faites a la main suivent le nouveau nom
+    avant, apres = _corrections(), {}
+    for cle, c in avant.items():
+        nom = motif.sub(lambda _: nouveau, c["nom"])
+        if nom == c["nom"]:
+            apres[cle] = c
+    for c in avant.values():
+        nom = motif.sub(lambda _: nouveau, c["nom"])
+        apres.setdefault(nom.lower(), {**c, "nom": nom})
+    if apres != avant:
+        _ecrire(PERSOS, apres)
     return total
 
 
@@ -294,7 +308,12 @@ def chercher(mot):
     return res
 
 
-def personnages():
+def _corrections():
+    return _lire(PERSOS) if PERSOS.exists() else {}
+
+
+def _personnages_auto():
+    """{nom en minuscules: fiche} d'apres les resumes, du plus ancien au plus recent."""
     cartes = {}
     for ep in tous_les_episodes():
         for p in (ep.get("recap") or {}).get("personnages", []):
@@ -303,7 +322,108 @@ def personnages():
             c["nom"], c["info"] = p["nom"], p["info"]
             if p["etat"] != "inconnu":
                 c["etat"] = p["etat"]
+    return cartes
+
+
+def personnages():
+    """Fiches des resumes ; ce qui a ete corrige a la main passe avant."""
+    cartes = _personnages_auto()
+    for cle, c in _corrections().items():
+        if c.get("cache"):
+            cartes.pop(cle, None)
+        else:
+            cartes[cle] = {"etat": "inconnu", "info": "", **cartes.get(cle, {}), **c}
     return sorted(cartes.values(), key=lambda c: c["nom"].lower())
+
+
+def _garder_correction(nom, champs):
+    tout = _corrections()
+    if champs:
+        tout[nom.lower()] = {"nom": nom, **champs}
+    else:
+        tout.pop(nom.lower(), None)
+    _ecrire(PERSOS, tout)
+
+
+def modifier_personnage(ancien, nouveau, etat, info):
+    """Corrige une fiche. Un nouveau nom est remplace dans tous les episodes. Rend le nom final."""
+    nouveau, info = " ".join(nouveau.split()), info.strip()
+    if not nouveau:
+        raise RuntimeError("Le nom ne peut pas être vide.")
+    if etat not in ETATS:
+        raise RuntimeError("État inconnu.")
+    if nouveau != ancien:
+        renommer(ancien, nouveau)
+    auto = _personnages_auto().get(nouveau.lower())
+    # seul ce qui differe est garde : le reste continue de suivre les nouveaux episodes
+    _garder_correction(nouveau, {k: v for k, v in (("etat", etat), ("info", info))
+                                 if not auto or auto[k] != v})
+    return nouveau
+
+
+def retirer_personnage(nom):
+    _garder_correction(nom, {**_corrections().get(nom.lower(), {}), "nom": nom, "cache": True})
+
+
+def personnages_retires():
+    return sorted(c["nom"] for c in _corrections().values() if c.get("cache"))
+
+
+def remettre_personnage(nom):
+    c = _corrections().get(nom.lower(), {})
+    _garder_correction(nom, {k: v for k, v in c.items() if k in ("etat", "info")})
+
+
+def annuler_corrections(nom):
+    _garder_correction(nom, None)
+
+
+def _plat(texte):
+    """Sans accents ni majuscules, pour comparer (Espéranza = Esperanza)."""
+    return "".join(c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c)).lower()
+
+
+def fiche_personnage(nom):
+    """La fiche et tous les passages ou l'on parle du personnage, episode par episode."""
+    cle = nom.lower()
+    carte = next((c for c in personnages() if c["nom"].lower() == cle), None)
+    if not carte:
+        return None
+    motif = re.compile(rf"(?<!\w){re.escape(_plat(nom))}(?!\w)")
+    eps = []
+    for numero, ep in enumerate(tous_les_episodes(), 1):
+        recap = ep.get("recap") or {}
+        forts = [{"heure": m["heure"], "texte": m["fait"]} for m in recap.get("moments", [])
+                 if motif.search(_plat(m["fait"]))]
+        phrases = [{"t": s["t"], "heure": horodatage(s["t"]), "qui": s["qui"], "texte": s["texte"]}
+                   for s in ep.get("segments", []) if motif.search(_plat(s["texte"]))]
+        resume = next((p["info"] for p in recap.get("personnages", []) if p["nom"].lower() == cle), None)
+        if forts or phrases or resume is not None:
+            eps.append({"id": ep["id"], "numero": numero, "titre": ep["titre"], "info": resume or "",
+                        "date": time.strftime("%d/%m/%Y", time.localtime(enregistre_le(ep))),
+                        "forts": forts, "phrases": phrases})
+    c = _corrections().get(cle, {})
+    return {**carte, "modifie": cle in _personnages_auto() and ("etat" in c or "info" in c),
+            "episodes": eps}
+
+
+NOM_PROPRE = re.compile(r"(?<=[a-zà-ÿ,] )[A-ZÀ-Þ][\w'’-]+(?: [A-ZÀ-Þ][\w'’-]+)*")
+
+
+def noms_trouves():
+    """Noms a proposer dans « Corriger un nom » : personnages, puis noms propres du texte."""
+    persos = [{"nom": p["nom"], "info": "personnage"} for p in personnages() if p["nom"].strip()]
+    connus = {p["nom"].lower() for p in persos}
+    connus |= {n.strip().lower() for n in lire_reglages()["noms"].split(",")}
+    mots = {}
+    for ep in tous_les_episodes():
+        for s in ep["segments"]:
+            for nom in NOM_PROPRE.findall(s["texte"]):
+                if nom.lower() not in connus:
+                    m = mots.setdefault(nom.lower(), {"nom": nom, "n": 0})
+                    m["n"] += 1
+    autres = sorted(mots.values(), key=lambda m: (-m["n"], m["nom"].lower()))[:200]
+    return persos + [{"nom": m["nom"], "info": f"{m['n']} fois dans le texte"} for m in autres]
 
 
 def texte_recap(ep):

@@ -18,6 +18,10 @@ input[type=text],textarea{width:100%}textarea{resize:vertical;min-height:90px}
 .ep{font-size:14px}.lien{cursor:pointer}.lien:hover{text-decoration:underline}
 #lecteur{position:sticky;top:-24px;z-index:1;background:var(--fond);padding:12px 0 4px;border-bottom:1px solid var(--bord)}#lecteur video{display:block;width:100%;max-height:42vh;background:#000;border-radius:10px}
 progress{display:block;width:100%;height:10px;margin:10px 0;accent-color:var(--or)}main{padding-bottom:64px}.clip{padding:0 8px;margin-left:8px;font-size:12px;color:var(--doux)}
+.menu{position:relative;flex:1}.rang .menu input[type=text]{width:100%;padding-right:42px}.menu>button{position:absolute;right:1px;top:1px;bottom:1px;border:0;background:none;color:var(--or);padding:0 14px}
+.menu>div{position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:min(320px,50vh);overflow:auto;background:var(--carte);border:1px solid var(--or);border-radius:8px;z-index:2}.menu>div[hidden]{display:none}
+.choix{padding:7px 12px;cursor:pointer;display:flex;justify-content:space-between;gap:12px}.choix:hover,.choix.vise{background:var(--bord)}
+.perso,.passage,summary{cursor:pointer}.perso:hover{border-color:var(--or)}.passage{padding:3px 6px;border-radius:6px}.passage:hover,div.vise{background:var(--bord);border-radius:6px}
 </style></head><body>
 <nav>
 <h1>Chroniques</h1>
@@ -203,7 +207,7 @@ async function vueEpisode(id,instant=null){const ep=await api.episode(id),r=ep.r
     bref=el('textarea',{value:r?r.en_bref:''}),suite=el('textarea',{value:r?r.a_suivre:''});
   const sauver=async()=>{await api.enregistrer_recap(id,titre.value,bref.value,suite.value);await majListe()};
   const refaire=el('button',{onclick:async()=>{flash(await api.refaire_resume(id)?'Résumé lancé.':'Une analyse est déjà en cours.')}},r?'Refaire le résumé':'Faire le résumé');
-  const n=[titre,lect.div];
+  let vise=null;const n=[titre,lect.div];
   if(r)n.push(el('h3',{},'En bref'),bref,el('h3',{},'Moments forts'),
     el('div',{class:'carte'},...r.moments.map(m=>el('div',{},heure(enS(m.heure),m.heure,lect),m.fait,ciseaux(enS(m.heure),m.fait)))),
     el('h3',{},'Intrigues'),el('div',{class:'carte'},...r.intrigues.map(i=>el('div',{},'• '+i))),
@@ -215,21 +219,65 @@ async function vueEpisode(id,instant=null){const ep=await api.episode(id),r=ep.r
     refaire),
     el('h3',{},'Clips'),clips.div,
     el('h3',{},'Transcription complète'),
-    el('div',{class:'carte'},...ep.segments.map(s=>el('div',{},heure(s.t,s.heure,lect),el('b',{},s.qui+' : '),s.texte,ciseaux(s.t,s.texte)))));
-  montrer(...n);ici='ep:'+id;if(instant!==null)lect.aller(instant,false)}
-async function vuePersos(){const l=await api.personnages();montrer(el('h2',{},'Personnages'),
-  ...(l.length?l.map(p=>el('div',{class:'carte'},el('b',{},p.nom),el('span',{class:'heure'},'  '+p.etat),el('div',{},p.info))):[el('p',{class:'doux'},'Aucun personnage pour le moment.')]))}
+    el('div',{class:'carte'},...ep.segments.map(s=>{const d=el('div',{},heure(s.t,s.heure,lect),el('b',{},s.qui+' : '),s.texte,ciseaux(s.t,s.texte));if(instant!==null&&s.t<=instant)vise=d;return d})));
+  montrer(...n);ici='ep:'+id;if(instant!==null)lect.aller(instant,false);
+  if(vise){vise.classList.add('vise');vise.scrollIntoView({block:'center'})}}
+async function vuePersos(){const d=await api.personnages(),l=d.liste;montrer(el('h2',{},'Personnages'),
+  l.length?el('p',{class:'doux'},'Clique sur un personnage pour le modifier et voir où on parle de lui.'):el('p',{class:'doux'},'Aucun personnage pour le moment.'),
+  ...l.map(p=>el('div',{class:'carte perso',onclick:()=>vuePerso(p.nom)},el('b',{},p.nom),el('span',{class:'heure'},'  '+p.etat),el('div',{},p.info))),
+  d.retires.length?el('details',{},el('summary',{class:'doux'},'Personnages retirés ('+d.retires.length+')'),
+    ...d.retires.map(n=>el('div',{class:'rang'},el('b',{},n),el('button',{onclick:async()=>{await api.remettre_personnage(n);vuePersos()}},'Remettre')))):null)}
+async function vuePerso(nom){const f=await api.personnage(nom);if(!f)return vuePersos();
+  const n=el('input',{type:'text',value:f.nom}),etat=el('select',{},...['vivant','mort','en fuite','inconnu'].map(x=>el('option',{value:x},x))),
+    info=el('textarea',{value:f.info});etat.value=f.etat;
+  const sauver=async()=>{const neuf=n.value.trim().replace(/\s+/g,' ');if(!neuf){flash('Le nom ne peut pas être vide.');return}
+    if(neuf!==f.nom){const autre=(await api.personnages()).liste.some(p=>p.nom.toLowerCase()===neuf.toLowerCase()&&p.nom.toLowerCase()!==f.nom.toLowerCase());
+      if(!confirm('Remplacer « '+f.nom+' » par « '+neuf+' » dans tous les épisodes ?'+(autre?'\n\n« '+neuf+' » existe déjà : les deux fiches seront réunies, avec l’état et la description affichés ici. Impossible de les séparer ensuite.':'')))return}
+    const r=await api.modifier_personnage(f.nom,neuf,etat.value,info.value);if(r.erreur){flash(r.erreur);return}
+    await majListe();await vuePerso(r.nom);flash('Enregistré.')};
+  const total=f.episodes.reduce((a,e)=>a+e.forts.length+e.phrases.length,0);
+  const passage=(e,t,h,...reste)=>el('div',{class:t===null?'':'passage',title:t===null?'':'Ouvrir l’épisode à ce moment',onclick:()=>{if(t!==null)vueEpisode(e.id,t)}},el('span',{class:'heure'},h),...reste);
+  montrer(el('div',{class:'rang'},el('button',{onclick:vuePersos},'← Personnages')),el('h2',{},f.nom),
+    el('div',{class:'carte'},el('div',{class:'rang'},n,etat),info,
+      el('div',{class:'rang'},el('button',{class:'fort',onclick:sauver},'Enregistrer'),
+        f.modifie?el('button',{onclick:async()=>{if(!confirm('Reprendre l’état et la description trouvés par l’IA ?'))return;await api.annuler_corrections(f.nom);vuePerso(f.nom)}},'Annuler mes corrections'):null,
+        el('button',{onclick:async()=>{if(!confirm('Retirer « '+f.nom+' » de la liste ? Tu pourras le remettre en bas de la page Personnages.'))return;await api.retirer_personnage(f.nom);vuePersos()}},'Retirer de la liste')),
+      el('div',{class:'doux'},'Tes corrections restent, même si un résumé est refait.')),
+    el('h3',{},'Où on en parle : '+f.episodes.length+' épisode(s), '+total+' passage(s)'),
+    ...f.episodes.map(e=>el('details',{class:'carte',open:f.episodes.length<4},
+      el('summary',{},el('span',{class:'heure'},e.numero+'.'),el('b',{},e.titre),el('span',{class:'doux'},'  '+e.date+' · '+(e.forts.length+e.phrases.length)+' passage(s)')),
+      e.info?el('div',{class:'doux'},e.info):null,
+      e.forts.length?el('h3',{},'Moments forts'):null,...e.forts.map(m=>passage(e,enS(m.heure),m.heure,m.texte)),
+      e.phrases.length?el('h3',{},'Dans la discussion'):null,...e.phrases.map(s=>passage(e,s.t,s.heure,el('b',{},s.qui+' : '),s.texte)),
+      e.forts.length+e.phrases.length?null:el('div',{class:'doux'},'Cité par l’IA, mais son nom n’apparaît pas tel quel dans le texte.'),
+      el('div',{class:'rang'},el('button',{onclick:()=>vueEpisode(e.id)},'Ouvrir l’épisode')))))}
 function vueRecherche(){const q=el('input',{type:'text',placeholder:'Un nom, un lieu, une phrase…'}),res=el('div');
   const go=async()=>{const l=await api.chercher(q.value);res.replaceChildren(...(l.length?l.map(x=>el('div',{class:'carte'},
     el('div',{class:'doux'},x.titre),el('span',{class:'heure'},x.heure),el('b',{},x.qui+' : '),x.texte,
     el('div',{},el('button',{onclick:()=>vueEpisode(x.id,x.t)},'Ouvrir')))):[el('p',{class:'doux'},'Rien trouvé.')]))};
   q.onkeydown=e=>{if(e.key==='Enter')go()};
   montrer(el('h2',{},'Rechercher'),el('div',{class:'rang'},q,el('button',{onclick:go},'Chercher')),res)}
-function vueRenommer(){const a=el('input',{type:'text',placeholder:'Mal écrit'}),b=el('input',{type:'text',placeholder:'Bonne écriture'});
-  montrer(el('h2',{},'Corriger un nom partout'),el('div',{class:'rang'},a,b,
+// Champ libre avec un menu deroulant ; taper du texte filtre la liste.
+function champMenu(texte,charger){let noms=[],vise=-1;
+  const champ=el('input',{type:'text',placeholder:texte,autocomplete:'off'}),liste=el('div',{hidden:true});
+  const fermer=()=>{liste.hidden=true;vise=-1},prendre=n=>{champ.value=n;fermer();champ.focus()};
+  const ouvrir=filtre=>{const f=filtre.trim().toLowerCase(),l=noms.filter(x=>x.nom.toLowerCase().includes(f));vise=-1;
+    liste.replaceChildren(...(l.length?l.map(x=>el('div',{class:'choix',onmousedown:e=>{e.preventDefault();prendre(x.nom)}},el('span',{},x.nom),el('span',{class:'doux'},x.info))):
+      [el('div',{class:'choix doux'},noms.length?'Aucun nom ne correspond.':'Aucun nom trouvé dans tes épisodes.')]));liste.hidden=false;liste.scrollTop=0};
+  champ.oninput=()=>ouvrir(champ.value);champ.onclick=()=>{if(liste.hidden)ouvrir('')};champ.onblur=fermer;
+  champ.onkeydown=e=>{if(e.key==='Escape')return fermer();
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(liste.hidden)ouvrir('');
+      const l=[...liste.children].filter(x=>x.children.length);if(!l.length)return;
+      vise=(vise+(e.key==='ArrowDown'?1:vise<0?0:-1)+l.length)%l.length;l.forEach((x,i)=>x.classList.toggle('vise',i===vise));l[vise].scrollIntoView({block:'nearest'})}
+    else if(e.key==='Enter'&&vise>=0)prendre(liste.children[vise].firstChild.textContent)};
+  const recharger=async()=>{noms=await charger();if(!liste.hidden)ouvrir(champ.value)};recharger();
+  return{champ,recharger,bloc:el('div',{class:'menu'},champ,el('button',{title:'Voir les noms trouvés',tabIndex:-1,onmousedown:e=>{e.preventDefault();champ.focus();liste.hidden?ouvrir(''):fermer()}},'▾'),liste)}}
+function vueRenommer(){const m=champMenu('Mal écrit',()=>api.noms_trouves()),a=m.champ,b=el('input',{type:'text',placeholder:'Bonne écriture'});
+  montrer(el('h2',{},'Corriger un nom partout'),el('div',{class:'rang'},m.bloc,b,
     el('button',{class:'fort',onclick:async()=>{if(!a.value.trim()||!b.value.trim())return;
       if(!confirm('Remplacer « '+a.value+' » par « '+b.value+' » dans tous les épisodes ?'))return;
-      const n=await api.renommer(a.value,b.value);flash(n<0?'Attends la fin de l’analyse.':n+' remplacement(s).');await majListe()}},'Remplacer')))}
+      const n=await api.renommer(a.value,b.value);flash(n<0?'Attends la fin de l’analyse.':n+' remplacement(s).');if(n>0){a.value=b.value='';m.recharger()}await majListe()}},'Remplacer')),
+    el('p',{class:'doux'},'Choisis un nom avec ▾ ou écris-le toi-même. La liste montre les personnages, puis les noms repérés dans le texte.'))}
 async function vueReglages(){const r=await api.reglages(),champs={};
   const champ=(cle,label,aide)=>{champs[cle]=el('input',{type:'text',value:r[cle]});return el('div',{},el('h3',{},label),champs[cle],el('div',{class:'doux'},aide))};
   const liste=(cle,label,opts,aide)=>{champs[cle]=el('select',{},...opts.map(([v,t])=>el('option',{value:v},t)));
